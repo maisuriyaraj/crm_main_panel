@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import { useAuth } from "@/hooks/useAuth";
 import { useCreateFromUrl } from "@/hooks/useCreateFromUrl";
+import { useUrlParamOnce } from "@/hooks/useUrlParamOnce";
 import { useServerList } from "@/hooks/useServerList";
 import {
   reqToAddLeadActivity,
@@ -436,19 +437,21 @@ function LeadsWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailLeadId, dispatch]);
 
-  // A notification about a lead lands here with ?lead=<id>. The sheet reads the lead
-  // out of the loaded page, so it only opens once that lead is in the list; either
-  // way the parameter is cleared, so a reload does not reopen it and a lead that is
-  // not on this page simply leaves the person on the list.
+  // A notification, or a global search result, lands here with ?lead=<id>. The
+  // sheet does not need the lead to be on the loaded page: opening it reads that
+  // one lead on its own, which is the only answer carrying the organization's own
+  // field values anyway. The parameter is cleared either way, so a reload does not
+  // reopen the sheet. A lead the member may not see answers 404 on that read and
+  // leaves them on the list.
   const deepLinkLeadId = searchParams.get("lead");
   useEffect(() => {
-    if (!deepLinkLeadId || isLoading) return;
-    if (leads.some((candidate) => candidate.id === deepLinkLeadId)) setDetailLeadId(deepLinkLeadId);
+    if (!deepLinkLeadId) return;
+    setDetailLeadId(deepLinkLeadId);
     const params = new URLSearchParams(searchParams.toString());
     params.delete("lead");
     const query = params.toString();
     router.replace(query ? `${pathname}?${query}` : pathname);
-  }, [deepLinkLeadId, isLoading, leads, pathname, router, searchParams]);
+  }, [deepLinkLeadId, pathname, router, searchParams]);
 
   const orderedStages = useMemo(
     () => [...statuses].sort((a: LeadStage, b: LeadStage) => a.sortOrder - b.sortOrder),
@@ -494,6 +497,14 @@ function LeadsWorkspace() {
 
   // Opens this form when the top bar's Create menu links here with ?new=1.
   useCreateFromUrl(openCreate);
+
+  // Fills the search box when the global search's "See all results" links here
+  // with ?search=<term>, so the list arrives already narrowed to what was typed.
+  const applySearchTerm = useCallback((term: string) => {
+    setSearchInput(term);
+    setSearch(term);
+  }, []);
+  useUrlParamOnce("search", applySearchTerm);
 
   // A list row does not carry the organization's own field values — only a
   // single-lead read does. So the form and the sheet both work from the lead

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { LogOut, MoreHorizontal } from "lucide-react";
+import { LogOut, MoreHorizontal, Search } from "lucide-react";
 
 import { useAuth } from "@/hooks/useAuth";
 import { buildOrgRoute, pageRoutes } from "@/lib/constants";
@@ -21,7 +21,7 @@ import {
 // and the profile avatar are hidden and their entries appear here instead, so a
 // 360px bar never wraps and never scrolls sideways — it just holds fewer icons.
 // Above `md` this button is hidden, because nothing is left over to put in it.
-export function MoreMenu() {
+export function MoreMenu({ onOpenSearch }: { onOpenSearch: () => void }) {
   const params = useParams<{ orgnization: string }>();
   const { user, logout } = useAuth();
   const settings = useVisibleSettingsLinks();
@@ -39,6 +39,13 @@ export function MoreMenu() {
           <p className="truncate text-sm font-medium">{user?.fullName ?? "Signed in"}</p>
           <p className="truncate text-xs text-muted-foreground">{user?.email ?? ""}</p>
         </div>
+        <DropdownMenuSeparator />
+        {/* The search icon is hidden below `sm`, so this is how a phone reaches
+            the dialog. Ctrl+K opens it at every width. */}
+        <DropdownMenuItem onSelect={onOpenSearch}>
+          <Search className="size-4" aria-hidden />
+          Search
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link href={buildOrgRoute(orgSlug, pageRoutes.settingsSecurity)}>Account settings &amp; security</Link>

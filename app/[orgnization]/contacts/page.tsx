@@ -7,6 +7,7 @@ import { notify } from "@/lib/commonFunctions";
 import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import { useAuth } from "@/hooks/useAuth";
 import { useCreateFromUrl } from "@/hooks/useCreateFromUrl";
+import { useUrlParamOnce } from "@/hooks/useUrlParamOnce";
 import { useServerList } from "@/hooks/useServerList";
 import {
   reqToBulkDeleteContacts,
@@ -15,13 +16,14 @@ import {
   reqToDeleteContact,
   reqToCreateContactNote,
   reqToDeleteContactNote,
+  reqToGetContact,
   reqToGetContactNotes,
   reqToGetContacts,
   reqToUpdateContact,
   reqToUpdateContactNote,
 } from "@/lib/store/slices/contactsSlice";
 import { reqToGetMemberOptions } from "@/lib/store/slices/orgUsersSlice";
-import { mapApiErrorsToForm, mapContactPayloadToApi } from "@/lib/contacts/mappers";
+import { mapApiErrorsToForm, mapContactFromApi, mapContactPayloadToApi } from "@/lib/contacts/mappers";
 import type { Contact } from "@/lib/contacts/types";
 import { resolveOwnerName } from "@/lib/contacts/types";
 import { isCountChanged, selectionCount } from "@/lib/lists/types";
@@ -179,6 +181,32 @@ function ContactsWorkspace() {
 
   // Opens this form when the top bar's Create menu links here with ?new=1.
   useCreateFromUrl(openCreate);
+
+  // Fills the search box when the global search's "See all results" links here
+  // with ?search=<term>, so the list arrives already narrowed to what was typed.
+  const applySearchTerm = useCallback((term: string) => {
+    setSearchInput(term);
+    setSearch(term);
+  }, []);
+  useUrlParamOnce("search", applySearchTerm);
+
+  // A global search result links here with ?contact=<id>. The contact is read on
+  // its own rather than looked for in the loaded page, so a result from any page
+  // of the list opens. One that the member may not see simply fails that read and
+  // leaves them on the list. The parameter is dropped either way, so a reload
+  // does not reopen the sheet.
+  const openContactById = useCallback(
+    (id: string) => {
+      dispatch(
+        reqToGetContact({
+          data: { id },
+          onSuccess: (response: { data?: unknown }) => setDetailContact(mapContactFromApi(response?.data)),
+        }),
+      );
+    },
+    [dispatch],
+  );
+  useUrlParamOnce("contact", openContactById);
 
   const openEdit = (contact: Contact) => {
     setFormMode("edit");

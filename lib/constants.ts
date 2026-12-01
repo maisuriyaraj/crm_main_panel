@@ -121,6 +121,10 @@ export const apiRoutes = {
     storageUsage: "/storage/usage",
     usage: "/app/usage",
     usageHeldLeads: "/app/usage/held-leads",
+    // One search across leads, contacts, clients, campaigns and invoices. The API
+    // leaves out any group the member may not read, so the dialog renders what
+    // comes back and never has to check a permission itself.
+    globalSearch: "/app/search",
     // The organization's own invoices from OrbitOps, read only, and asking
     // OrbitOps about a different plan (the only write here).
     billingInvoices: "/app/billing/invoices",
