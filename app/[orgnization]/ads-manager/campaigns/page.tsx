@@ -8,6 +8,7 @@ import { isFeatureOn } from "@/lib/store/slices/featuresSlice";
 import type { AdProvider } from "@/lib/store/slices/adIntegrationsSlice";
 import { NoAccess } from "@/components/auth/no-access";
 import { AdCampaignsView } from "@/components/ads/campaigns-view";
+import { AdInsightsPanel } from "@/components/ads/insights-panel";
 
 export default function AdCampaignsPage() {
   return (
@@ -23,7 +24,8 @@ export default function AdCampaignsPage() {
 // being able to change a connection.
 //
 // The header above (breadcrumb, title, actions, search, platform switcher and
-// date range) belongs to the area's layout, so this page is only the table.
+// date range) belongs to the area's layout, so this page is the figures and the
+// table below them.
 function AdCampaigns() {
   const { can } = useAuth();
   const features = useAppSelector((state) => state.features);
@@ -47,5 +49,13 @@ function AdCampaigns() {
     );
   }
 
-  return <AdCampaignsView platforms={platforms} />;
+  // The figures first, then the campaigns they are made of. Both read the same
+  // platform and date range from the header, so they always describe the same
+  // period.
+  return (
+    <div className="space-y-6">
+      <AdInsightsPanel />
+      <AdCampaignsView platforms={platforms} />
+    </div>
+  );
 }

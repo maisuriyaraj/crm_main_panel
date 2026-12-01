@@ -183,4 +183,23 @@ export const apiRoutes = {
     // Every connected platform's campaigns in one list, for the platform
     // switcher's "All" option.
     adCampaignsCombined: "/app/integrations/ads/campaigns",
+    // The nine KPI cards and the two charts, all three worked out by the API
+    // from the figures the sync stored. They take the same date range and
+    // platform choice as the campaign list.
+    // The campaigns table: every column the Campaigns tab shows, for the chosen
+    // range and platform, plus the same rows as a CSV or Excel file. Pausing and
+    // resuming a campaign uses "/campaigns/{id}/pause" and "/campaigns/{id}/resume",
+    // which call the ad platform and wait for it to confirm.
+    adCampaignTable: "/app/integrations/ads/campaigns/table",
+    adCampaignExport: "/app/integrations/ads/campaigns/export",
+    adKpis: "/app/integrations/ads/kpis",
+    adChartPerformance: "/app/integrations/ads/charts/performance",
+    adChartChannelMix: "/app/integrations/ads/charts/channel-mix",
+    // The creative library: the images, videos and carousels kept ready to put
+    // on an ad, with the ad copy that goes with them. One creative's own paths
+    // hang off this one ("/{id}", "/{id}/preview", "/{id}/cards/{cardId}/preview").
+    adCreatives: "/app/integrations/ads/creatives",
+    // The ad platforms' published size, shape and length limits, so a file can
+    // be pre-checked before it is uploaded. The API checks it again either way.
+    adCreativeSpecs: "/app/integrations/ads/creatives/specs",
 }

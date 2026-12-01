@@ -32,13 +32,7 @@ export const AD_MANAGER_TABS: AdManagerTab[] = [
     built: false,
     blurb: "Ad sets group the ads inside a campaign and hold the audience, placement and schedule each group is shown with.",
   },
-  {
-    key: "creatives",
-    label: "Creatives",
-    route: pageRoutes.adsManagerCreatives,
-    built: false,
-    blurb: "Creatives are the images, videos and text your ads are made of, with how each one performed.",
-  },
+  { key: "creatives", label: "Creatives", route: pageRoutes.adsManagerCreatives, built: true },
   {
     key: "audiences",
     label: "Audiences",

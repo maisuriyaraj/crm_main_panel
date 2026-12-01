@@ -7,7 +7,7 @@
 // mapped to camelCase on the way in, the same split the leads and contacts
 // mappers already use.
 
-export type ListKey = "leads" | "contacts";
+export type ListKey = "leads" | "contacts" | "ad_campaigns";
 
 // The API offers exactly these page sizes and refuses anything else with
 // INVALID_PER_PAGE, so the selector must not offer a fifth value.

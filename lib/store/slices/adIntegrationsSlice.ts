@@ -127,6 +127,88 @@ export interface AdCampaignPage {
     pagination: { total: number; page: number; limit: number; totalPages: number };
 }
 
+// ─── The campaigns table ─────────────────────────────────────────────────────
+
+// A figure the API cannot know. It says so rather than sending 0, because a
+// reach or a ROAS of zero reads as a failing campaign instead of an unmeasured
+// one. The reason is shown as plain words in a tooltip.
+export interface AdFigure {
+    value: number | null;
+    available: boolean;
+    unavailable_reason: string | null;
+}
+
+// The five status badges the Campaigns tab shows, worked out by the API from
+// whatever each platform last reported, plus `unknown` for a word neither
+// platform's own list covers.
+export type AdCampaignBadge = "active" | "paused" | "ended" | "draft" | "error" | "unknown";
+
+export interface AdCampaignToggleState {
+    // The platform says this campaign is running. Only ever the platform's word:
+    // the switch never moves on a click alone.
+    on: boolean;
+    available: boolean;
+    unavailable_reason: string | null;
+}
+
+export interface AdCampaignRowMetrics extends AdCampaignMetrics {
+    conversion_value_minor: number | null;
+    reach: AdFigure;
+    roas: AdFigure;
+}
+
+export interface AdCampaignRow {
+    id: string;
+    external_id: string;
+    name: string | null;
+    objective: string | null;
+    provider: AdProvider;
+    provider_name: string;
+    // The platform's own word, kept beside the badge so nothing is lost.
+    provider_status: string | null;
+    status_badge: AdCampaignBadge;
+    toggle: AdCampaignToggleState;
+    // Why this campaign shows an Error badge, in plain words.
+    error: string | null;
+    currency: string | null;
+    budget_daily_minor: number | null;
+    budget_lifetime_minor: number | null;
+    budget_basis: "daily" | "lifetime" | null;
+    starts_at: string | null;
+    ends_at: string | null;
+    last_synced_at: string | null;
+    account: { id: string; name: string | null; currency: string | null } | null;
+    metrics: AdCampaignRowMetrics;
+}
+
+export interface AdCampaignTableTotals extends AdCampaignTotals {
+    conversion_value_minor: number | null;
+    reach: AdFigure;
+    roas: AdFigure;
+}
+
+export interface AdCampaignTablePage {
+    rows: AdCampaignRow[];
+    // The finished heading line and its pieces, so the range and the platform
+    // name are worded once, by the API.
+    title: string;
+    titleParts: { prefix: string; scope: string; range: string };
+    range: { from: string; to: string };
+    platform: AdProvider | null;
+    providers: AdCampaignProviderState[];
+    lastSyncedAt: string | null;
+    totals: AdCampaignTableTotals[];
+    notes: string[];
+    hasAnyWithoutFilters: boolean;
+    emptyState: {
+        reason: string | null;
+        title: string | null;
+        message: string | null;
+        action: string | null;
+    } | null;
+    pagination: unknown;
+}
+
 interface AdIntegrationsState {
     providers: AdProviderState[];
     isLoaded: boolean;
@@ -144,6 +226,12 @@ interface AdIntegrationsState {
     // permission the campaigns screens don't ask for.
     platformStates: AdCampaignProviderState[];
     platformStatesLoaded: boolean;
+    // The campaigns table, its own loading flag, and which campaign's switch is
+    // waiting on the ad platform right now.
+    table: AdCampaignTablePage | null;
+    tableLoading: boolean;
+    tableError: string | null;
+    togglingId: string | null;
     error: string | null;
 }
 
@@ -159,6 +247,10 @@ const initialState: AdIntegrationsState = {
     campaignsError: null,
     platformStates: [],
     platformStatesLoaded: false,
+    table: null,
+    tableLoading: false,
+    tableError: null,
+    togglingId: null,
     error: null,
 };
 
@@ -324,6 +416,101 @@ export const reqToGetAdCampaigns = createAsyncThunk<AdCampaignPage, ThunkArg<AdC
     },
 );
 
+// ─── The campaigns table and its on/off switch ───────────────────────────────
+
+export interface AdCampaignTableQuery {
+    // One platform, or every connected one when it is left out.
+    platform?: AdProvider;
+    from?: string;
+    to?: string;
+    accountId?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    perPage?: number;
+    sortBy?: string;
+    sortDir?: "ASC" | "DESC";
+}
+
+// The query the table, the export and a saved view all share, so the file always
+// matches what is on screen. Only values that are set travel.
+export const adCampaignTableParams = (query: AdCampaignTableQuery): Record<string, string> => {
+    const params: Record<string, string | undefined> = {
+        platform: query.platform,
+        from: query.from,
+        to: query.to,
+        account_id: query.accountId,
+        status: query.status,
+        search: query.search,
+        page: query.page ? String(query.page) : undefined,
+        per_page: query.perPage ? String(query.perPage) : undefined,
+        sort_by: query.sortBy,
+        sort_dir: query.sortBy ? (query.sortDir ?? "ASC").toLowerCase() : undefined,
+    };
+    return Object.fromEntries(
+        Object.entries(params).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""),
+    );
+};
+
+// The table reads only what the sync stored, so it answers whether or not Meta
+// and Google are reachable.
+export const reqToGetAdCampaignTable = createAsyncThunk<AdCampaignTablePage, ThunkArg<AdCampaignTableQuery, AdCampaignTablePage>, Rejection>(
+    "adIntegrations/reqToGetAdCampaignTable",
+    async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+        try {
+            const body = (await Axios.get(apiRoutes.adCampaignTable, { params: adCampaignTableParams(data) })).data;
+            const result: AdCampaignTablePage = {
+                rows: (body.data ?? []) as AdCampaignRow[],
+                title: body.title ?? "Campaigns",
+                titleParts: body.title_parts ?? { prefix: "Campaigns", scope: "All accounts", range: "" },
+                range: body.range ?? { from: data.from ?? "", to: data.to ?? "" },
+                platform: body.platform ?? null,
+                providers: (body.providers ?? []) as AdCampaignProviderState[],
+                lastSyncedAt: body.last_synced_at ?? null,
+                totals: (body.totals ?? []) as AdCampaignTableTotals[],
+                notes: (body.notes ?? []) as string[],
+                hasAnyWithoutFilters: body.has_any_without_filters === true,
+                emptyState: body.empty_state ?? null,
+                pagination: body.pagination ?? null,
+            };
+            onSuccess?.(result);
+            return result;
+        } catch (error) {
+            onFailure?.(error);
+            return rejectWithValue(rejectMessage(error, "Couldn't load your campaigns"));
+        }
+    },
+);
+
+export interface AdCampaignToggleResult {
+    campaign: Pick<AdCampaignRow, "id" | "name" | "provider" | "provider_name" | "provider_status" | "status_badge" | "toggle" | "error">;
+    changed: boolean;
+    confirmed_status: string | null;
+}
+
+// Pausing or resuming a campaign at the ad platform. This is the one call in the
+// product that changes something outside OrbitOps, and it only answers once the
+// platform has confirmed the campaign's new status — so a screen must wait for
+// it rather than moving its switch and correcting itself afterwards.
+export const reqToToggleAdCampaign = createAsyncThunk<
+    AdCampaignToggleResult,
+    ThunkArg<{ id: string; action: "pause" | "resume" }, AdCampaignToggleResult>,
+    Rejection
+>(
+    "adIntegrations/reqToToggleAdCampaign",
+    async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+        try {
+            const url = `${apiRoutes.adCampaignsCombined}/${data.id}/${data.action}`;
+            const result = (await Axios.post(url)).data.data as AdCampaignToggleResult;
+            onSuccess?.(result);
+            return result;
+        } catch (error) {
+            onFailure?.(error);
+            return rejectWithValue(rejectMessage(error, "The platform didn't confirm the change, so nothing was changed."));
+        }
+    },
+);
+
 // The overview says the same things about a platform in its own shape, so the
 // switcher can be fed from either call.
 const platformStateOf = (entry: AdProviderState): AdCampaignProviderState => ({
@@ -418,6 +605,44 @@ const adIntegrationsSlice = createSlice({
         builder.addCase(reqToGetAdCampaigns.rejected, (state, action) => {
             state.campaignsLoading = false;
             state.campaignsError = action.payload?.message || "An error occurred";
+        });
+
+        builder.addCase(reqToGetAdCampaignTable.pending, (state) => {
+            state.tableLoading = true;
+            state.tableError = null;
+        });
+        builder.addCase(reqToGetAdCampaignTable.fulfilled, (state, action) => {
+            state.tableLoading = false;
+            state.tableError = null;
+            state.table = action.payload;
+            if (action.payload.providers.length) {
+                state.platformStates = action.payload.providers;
+                state.platformStatesLoaded = true;
+            }
+        });
+        builder.addCase(reqToGetAdCampaignTable.rejected, (state, action) => {
+            state.tableLoading = false;
+            state.tableError = action.payload?.message || "An error occurred";
+        });
+
+        builder.addCase(reqToToggleAdCampaign.pending, (state, action) => {
+            state.togglingId = action.meta.arg.data.id;
+        });
+        builder.addCase(reqToToggleAdCampaign.fulfilled, (state, action) => {
+            state.togglingId = null;
+            // Only the row the platform confirmed changes, and only to what the
+            // platform said: the rest of the table is left exactly as it was.
+            const row = state.table?.rows.find((entry) => entry.id === action.payload.campaign.id);
+            if (!row) return;
+            row.provider_status = action.payload.campaign.provider_status;
+            row.status_badge = action.payload.campaign.status_badge;
+            row.toggle = action.payload.campaign.toggle;
+            row.error = action.payload.campaign.error;
+        });
+        builder.addCase(reqToToggleAdCampaign.rejected, (state) => {
+            // Nothing was changed at the platform, so nothing changes here. The
+            // screen shows the reason and the switch stays where it was.
+            state.togglingId = null;
         });
 
         // A switcher that cannot be told what is connected is left as it is
