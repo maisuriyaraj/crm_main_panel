@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Phone, Plus, Settings2 } from "lucide-react";
+import { Filter, Phone, Plus, Settings2 } from "lucide-react";
 
 import { notify } from "@/lib/commonFunctions";
 import { cn } from "@/lib/utils";
@@ -22,13 +22,17 @@ import {
   reqToDeleteLeadNote,
   reqToGetLead,
   reqToGetLeadActivities,
+  reqToGetLeadBoard,
+  reqToGetLeadBoardColumn,
   reqToGetLeadChannels,
   reqToGetLeadCustomFields,
+  reqToGetLeadFilterFields,
   reqToGetLeadNotes,
   reqToGetLeadSources,
   reqToGetLeadStatuses,
   reqToGetLeads,
   reqToGetPipelines,
+  reqToQuickEditLead,
   reqToUpdateLead,
   reqToUpdateLeadNote,
 } from "@/lib/store/slices/leadsSlice";
@@ -54,6 +58,15 @@ import {
   type LeadStage,
 } from "@/lib/leads/types";
 import { readLastPipeline, writeLastPipeline } from "@/lib/leads/last-pipeline";
+import {
+  countConditions,
+  describeTree,
+  treeFromQuery,
+  treeToQuery,
+  type FilterGroup,
+} from "@/lib/leads/advanced-filter";
+import { AdvancedFilterDialog, filterFieldLabel } from "@/components/leads/advanced-filter-dialog";
+import { InlinePicker } from "@/components/leads/inline-picker";
 import { isCountChanged, selectionCount } from "@/lib/lists/types";
 import { helpFor } from "@/lib/lists/help-text";
 import { exportSelectionParams } from "@/lib/exports";
@@ -191,6 +204,12 @@ function LeadsWorkspace() {
 
   const { leads, isLoading, hasAnyWithoutFilters, emptyState } = useAppSelector((state) => state.leads);
   const pagination = useAppSelector((state) => state.leads.pagination);
+  // How many leads the current filters match. The list and the board each send
+  // it, so both views show the same number whichever one is open.
+  const totalMatching = useAppSelector((state) => state.leads.totalMatching);
+  const board = useAppSelector((state) => state.leads.board);
+  const boardLoading = useAppSelector((state) => state.leads.boardLoading);
+  const filterFields = useAppSelector((state) => state.leads.filterFields);
   const statuses = useAppSelector((state) => state.leads.statuses);
   const statusesLoading = useAppSelector((state) => state.leads.statusesLoading);
   // The organization's own lists, read once here and handed to the form, the
@@ -230,6 +249,18 @@ function LeadsWorkspace() {
   const [lifecycleFilter, setLifecycleFilter] = useState(ALL);
   const [channelFilter, setChannelFilter] = useState(ALL);
   const [sourceFilter, setSourceFilter] = useState(ALL);
+  // LD-F3's condition tree. It travels as the `filter` query value, so it is
+  // part of the same filter set as everything above — which is what makes it
+  // reach the board, the export, a bulk action and a saved view unchanged.
+  const [advancedFilter, setAdvancedFilter] = useState<FilterGroup | null>(null);
+  const [filterDialogOpen, setFilterDialogOpen] = useState(false);
+  // The lead whose stage or owner is being saved from a table row, so the cell
+  // can show it is busy without the whole list going into a loading state.
+  const [savingInlineId, setSavingInlineId] = useState<string | null>(null);
+  // Which board column is loading its next page of cards.
+  const [loadingColumnId, setLoadingColumnId] = useState<string | null>(null);
+  // The column a quick-add was started from, so the new lead lands there.
+  const [quickAddStageId, setQuickAddStageId] = useState<string | undefined>(undefined);
 
   const [detailLeadId, setDetailLeadId] = useState<string | null>(null);
   // The lead whose client is being created, so the button can show it is busy
@@ -269,8 +300,10 @@ function LeadsWorkspace() {
       channel_id: channelFilter !== ALL ? channelFilter : undefined,
       source_id: sourceFilter !== ALL ? sourceFilter : undefined,
       owner: ownershipFilter,
+      filter: treeToQuery(advancedFilter),
     }),
     [
+      advancedFilter,
       search,
       activePipelineId,
       stageFilter,
@@ -297,6 +330,7 @@ function LeadsWorkspace() {
     lifecycleFilter !== ALL ||
     channelFilter !== ALL ||
     sourceFilter !== ALL ||
+    !!treeToQuery(advancedFilter) ||
     ownershipFilter !== ownership[0];
 
   // A saved view carries the filter values the API itself speaks, so applying
@@ -315,6 +349,9 @@ function LeadsWorkspace() {
       setLifecycleFilter(next.lifecycle ?? ALL);
       setChannelFilter(next.channel_id ?? ALL);
       setSourceFilter(next.source_id ?? ALL);
+      // A saved view keeps the condition tree as the same JSON the query carries,
+      // so it comes back by being read straight out of it.
+      setAdvancedFilter(treeFromQuery(next.filter));
       setOwnershipFilter((next.owner as OwnershipFilter) ?? ownership[0]);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -334,12 +371,20 @@ function LeadsWorkspace() {
     list.resetPaging();
   };
 
-  // The board and analytics read the largest page the contract allows rather
-  // than every row: the old screen asked for 1000 at once, which the API now
-  // refuses outright.
+  // The board asks the API to group the same list by stage, so it needs no page
+  // of its own: each column pages independently. Analytics still counts what one
+  // page holds, so it reads the largest page the contract allows.
   const query = useMemo(
-    () => (view === "list" ? list.query : { ...list.filters, page: 1, per_page: BOARD_PAGE_SIZE }),
+    () => (view === "analytics" ? { ...list.filters, page: 1, per_page: BOARD_PAGE_SIZE } : list.query),
     [view, list.query, list.filters],
+  );
+
+  // The board's query is the table's, minus the page: the filters, the search,
+  // the sort and the page size are shared, so switching view cannot change which
+  // leads match.
+  const boardQuery = useMemo(
+    () => ({ ...list.filters, per_page: list.perPage, ...(list.sort.sortBy ? { sort_by: list.sort.sortBy, sort_dir: list.sort.sortDir } : {}) }),
+    [list.filters, list.perPage, list.sort],
   );
 
   // Held until the board is known, or the first page would be the default
@@ -351,12 +396,23 @@ function LeadsWorkspace() {
   const refreshLeads = useCallback(() => {
     if (view === "deleted") return;
     if (!activePipelineId && !pipelinesError) return;
+    if (view === "kanban") {
+      dispatch(reqToGetLeadBoard({ data: boardQuery }));
+      return;
+    }
     dispatch(reqToGetLeads({ data: query }));
-  }, [dispatch, query, activePipelineId, pipelinesError, view]);
+  }, [dispatch, query, boardQuery, activePipelineId, pipelinesError, view]);
 
   useEffect(() => {
     refreshLeads();
   }, [refreshLeads]);
+
+  // The builder's field list, including this organization's own fields. Read
+  // once: it changes only when someone edits the lead settings, which already
+  // refreshes the lists on this screen.
+  useEffect(() => {
+    dispatch(reqToGetLeadFilterFields({ data: null }));
+  }, [dispatch]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -459,7 +515,11 @@ function LeadsWorkspace() {
   );
   const bulkStages = orderedStages.filter((stage) => !stage.requiresReason);
 
-  const total = pagination?.total ?? leads.length;
+  // LD-V5: one count for both views. The board's answer and the table's answer
+  // each carry it, so whichever is on screen reports the same number.
+  const total = view === "kanban"
+    ? (board ? board.totalMatching : totalMatching)
+    : (pagination?.total ?? leads.length);
   const chosen = selectionCount(list.selection);
   const allMatching = list.selection.mode === "all_matching";
 
@@ -495,8 +555,15 @@ function LeadsWorkspace() {
     setFormOpen(true);
   };
 
+  // Every other way of opening the create form means "the first stage", so a
+  // stage carried over from a board column's quick-add is cleared first.
+  const openCreateFresh = () => {
+    setQuickAddStageId(undefined);
+    openCreate();
+  };
+
   // Opens this form when the top bar's Create menu links here with ?new=1.
-  useCreateFromUrl(openCreate);
+  useCreateFromUrl(openCreateFresh);
 
   // Fills the search box when the global search's "See all results" links here
   // with ?search=<term>, so the list arrives already narrowed to what was typed.
@@ -683,6 +750,13 @@ function LeadsWorkspace() {
   const handleBulkAssign = (ownerId: string) =>
     runBulk(reqToBulkUpdateLeads, { data: { assigned_to: ownerId } }, `Reassigned ${chosen} lead(s).`, "Couldn't reassign leads. Please try again.");
 
+  // A lead that is on screen right now, wherever it is: the table's page or one
+  // of the board's columns. Only its name and current stage are read from it,
+  // and the board and the table never both hold the rows at once.
+  const findLoadedLead = (leadId: string): Lead | undefined =>
+    leads.find((candidate) => candidate.id === leadId)
+    ?? board?.columns.flatMap((column) => column.leads).find((candidate) => candidate.id === leadId);
+
   // Every stage change goes through here, whichever control started it, so the
   // "require a reason" rule is asked about once and in one place. A stage that
   // needs one is prompted for before the request goes out; if the API still
@@ -694,7 +768,7 @@ function LeadsWorkspace() {
     reason: string | undefined,
     after?: () => void,
   ) => {
-    const lead = leads.find((candidate) => candidate.id === leadId);
+    const lead = findLoadedLead(leadId);
     const stage = statuses.find((candidate) => candidate.id === statusId);
     dispatch(
       reqToChangeLeadStage({
@@ -727,7 +801,7 @@ function LeadsWorkspace() {
   const moveLeadToStage = (leadId: string, statusId: string, after?: () => void) => {
     const stage = statuses.find((candidate) => candidate.id === statusId);
     if (stage?.requiresReason) {
-      const lead = leads.find((candidate) => candidate.id === leadId);
+      const lead = findLoadedLead(leadId);
       setReasonRequest({
         leadId,
         leadName: leadDisplayName(lead),
@@ -741,6 +815,94 @@ function LeadsWorkspace() {
   };
 
   const handleMoveLead = (leadId: string, newStatusId: string) => moveLeadToStage(leadId, newStatusId);
+
+  // LD-V1's inline edit. The row has already changed on screen; what comes back
+  // replaces it, so a value the server trimmed or refused is put right rather
+  // than left as the screen guessed it. A refusal reloads the page of rows, so
+  // the optimistic change is undone from the server's own answer and not from a
+  // copy kept here.
+  const quickEdit = (lead: Lead, patch: { status_id?: string; assigned_to?: string }, fallback: string) => {
+    setSavingInlineId(lead.id);
+    dispatch(
+      reqToQuickEditLead({
+        data: { id: lead.id, ...patch },
+        onSuccess: () => {
+          setSavingInlineId(null);
+          // A stage change can move the lead out of the filters or into a closed
+          // lifecycle, and the board's column counts change with it, so the view
+          // is read again.
+          if (patch.status_id) refreshLeads();
+        },
+        onFailure: (error: unknown) => {
+          setSavingInlineId(null);
+          refreshLeads();
+          failed(fallback)(error);
+        },
+      }),
+    );
+  };
+
+  // A stage that asks for a reason cannot be entered from a row — there is
+  // nowhere to type one — so the picker routes it through the stage dialog that
+  // can, which is the same path a drag on the board takes.
+  const handleInlineStageChange = (lead: Lead, statusId: string) => {
+    const stage = statuses.find((candidate) => candidate.id === statusId);
+    if (stage?.requiresReason) {
+      moveLeadToStage(lead.id, statusId);
+      return;
+    }
+    quickEdit(lead, { status_id: statusId }, "Couldn't change the stage. Please try again.");
+  };
+
+  const handleInlineOwnerChange = (lead: Lead, ownerId: string) =>
+    quickEdit(lead, { assigned_to: ownerId }, "Couldn't change the owner. Please try again.");
+
+  // One board column asked for its next page of cards. Only that column's query
+  // names a stage, so only that column changes.
+  const handleLoadMoreColumn = (statusId: string) => {
+    const column = board?.columns.find((candidate) => candidate.statusId === statusId);
+    if (!column) return;
+    setLoadingColumnId(statusId);
+    dispatch(
+      reqToGetLeadBoardColumn({
+        data: { ...boardQuery, status_id: statusId, page: column.page + 1 },
+        onSuccess: () => setLoadingColumnId(null),
+        onFailure: (error: unknown) => {
+          setLoadingColumnId(null);
+          failed("Couldn't load more cards. Please try again.")(error);
+        },
+      }),
+    );
+  };
+
+  // Quick-add at the foot of a board column: the same create form, opened with
+  // that column's stage already chosen.
+  const handleQuickAdd = (statusId: string) => {
+    setQuickAddStageId(statusId);
+    openCreate();
+  };
+
+  const applyAdvancedFilter = (tree: FilterGroup | null) => {
+    setAdvancedFilter(tree);
+    list.resetPaging();
+  };
+
+  // The value pickers in the builder are filled from the lists this screen
+  // already holds, because the API describes a reference field by what it points
+  // at rather than listing its rows.
+  const filterReferences = useMemo(
+    () => ({
+      status: orderedStages.map((stage) => ({ id: stage.id, name: stage.name })),
+      pipeline: pipelines.map((pipeline) => ({ id: pipeline.id, name: pipeline.name })),
+      source: sources.map((entry) => ({ id: entry.id, name: entry.name })),
+      channel: channels.map((entry) => ({ id: entry.id, name: entry.name })),
+      assigned_to: owners.map((owner) => ({ id: owner.id, name: owner.fullName })),
+    }),
+    [orderedStages, pipelines, sources, channels, owners],
+  );
+
+  const advancedCount = advancedFilter ? countConditions(advancedFilter) : 0;
+  const advancedSummary = describeTree(advancedFilter, (field) => filterFieldLabel(filterFields, field));
 
   const handleAddActivity = (
     leadId: string,
@@ -917,17 +1079,38 @@ function LeadsWorkspace() {
       key: "stage",
       header: "Stage",
       help: help("stage"),
+      // LD-V1's inline edit: click the badge and pick another stage of this
+      // board. A stage that needs a reason is offered but goes through the
+      // dialog that can take one.
       render: (row) => {
         const stage = statuses.find((candidate) => candidate.id === row.statusId);
-        if (!stage) return "—";
         // A closed lead is marked on the row, so the list reads the same as the
         // board's column badge and the analytics win rate.
         const outcome = stageOutcome(stage);
         return (
           <div className="flex items-center gap-1">
-            <Badge variant="outline" style={{ borderColor: stage.color, color: stage.color }}>
-              {stage.name}
-            </Badge>
+            <InlinePicker
+              label="stage"
+              value={row.statusId}
+              saving={savingInlineId === row.id}
+              disabled={!canUpdate || orderedStages.length === 0}
+              options={orderedStages.map((candidate) => ({
+                value: candidate.id,
+                label: candidate.name,
+                color: candidate.color,
+              }))}
+              onSelect={(statusId) => handleInlineStageChange(row, statusId)}
+              searchPlaceholder="Search stages…"
+              emptyText="No stages on this board"
+            >
+              {stage ? (
+                <Badge variant="outline" style={{ borderColor: stage.color, color: stage.color }}>
+                  {stage.name}
+                </Badge>
+              ) : (
+                <span className="text-muted-foreground">No stage</span>
+              )}
+            </InlinePicker>
             {outcome && (
               <Badge variant={outcome === "won" ? "default" : "destructive"} className="text-[10px]">
                 {OUTCOME_LABEL[outcome]}
@@ -941,12 +1124,28 @@ function LeadsWorkspace() {
       key: "assignee",
       header: "Owner",
       help: help("assignee"),
-      render: (row) =>
-        row.assignedTo ? (
-          <Truncated value={resolveOwnerName(owners, row.assignedTo)} width="max-w-40" />
-        ) : (
-          <span className="text-muted-foreground">Unassigned</span>
-        ),
+      // The picker offers only people this member may assign to, which is the
+      // same rule the API applies — it refuses an assignee outside their reach.
+      render: (row) => (
+        <InlinePicker
+          label="owner"
+          value={row.assignedTo}
+          saving={savingInlineId === row.id}
+          disabled={!canUpdate || assignableOwners.length === 0}
+          options={assignableOwners.map((owner) => ({ value: owner.id, label: owner.fullName }))}
+          onSelect={(ownerId) => handleInlineOwnerChange(row, ownerId)}
+          searchPlaceholder="Search people…"
+          emptyText="Nobody you can assign to"
+          placeholder="Unassigned"
+          className="max-w-40"
+        >
+          {row.assignedTo ? (
+            <Truncated value={resolveOwnerName(owners, row.assignedTo)} width="max-w-40" />
+          ) : (
+            <span className="text-muted-foreground">Unassigned</span>
+          )}
+        </InlinePicker>
+      ),
     },
     {
       key: "priority",
@@ -1055,6 +1254,16 @@ function LeadsWorkspace() {
       className: "text-right",
       render: (row) => (
         <div className="flex justify-end gap-2">
+          {/* The call row action. There is no dialler behind it yet, so it is a
+              `tel:` link the device picks up; the outcome is logged from the
+              lead's own timeline. The colour is the last call's outcome. */}
+          {row.mobile && (
+            <Button variant="outline" size="sm" asChild title={CALL_STATUS_LABEL[row.lastCallStatus ?? "none"]}>
+              <a href={`tel:${row.mobile}`} aria-label={`Call ${leadDisplayName(row)}`}>
+                <Phone className={cn("h-3.5 w-3.5", CALL_COLOR[row.lastCallStatus ?? "none"])} />
+              </a>
+            </Button>
+          )}
           {canUpdate && (
             <Button variant="outline" size="sm" onClick={() => openEdit(row)}>
               Edit
@@ -1124,12 +1333,15 @@ function LeadsWorkspace() {
           channels={channels}
           customFields={customFields}
           pipelineName={pipelines.find((pipeline) => pipeline.id === activePipelineId)?.name}
+          // Set only by a board column's quick-add, so the new lead starts in
+          // the column the member clicked.
+          defaultStageId={quickAddStageId}
           open={formOpen}
           onOpenChange={setFormOpen}
           onSubmit={handleFormSubmit}
           trigger={
             canCreate && !atLeadLimit ? (
-              <Button onClick={openCreate}>
+              <Button onClick={openCreateFresh}>
                 <Plus className="h-4 w-4" /> New Lead
               </Button>
             ) : undefined
@@ -1328,6 +1540,17 @@ function LeadsWorkspace() {
             </Select>
           )}
 
+          {/* LD-F3. The chip says a condition tree is on without the dialog
+              having to be opened for it. */}
+          <Button
+            variant={advancedCount ? "secondary" : "outline"}
+            size="sm"
+            onClick={() => setFilterDialogOpen(true)}
+          >
+            <Filter className="h-4 w-4" />
+            {advancedCount ? `Advanced: ${advancedSummary}` : "Advanced filter"}
+          </Button>
+
           {hasFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
               Clear filters
@@ -1336,6 +1559,15 @@ function LeadsWorkspace() {
           </>
         ) : null}
       </div>
+
+      {/* LD-V5: the same count above both views, so switching between them never
+          looks like a different set of leads. */}
+      {(view === "list" || view === "kanban") && (
+        <p className="text-sm text-muted-foreground">
+          {total.toLocaleString("en-IN")} {total === 1 ? "lead" : "leads"} match
+          {hasFilters ? " your filters" : " on this board"}
+        </p>
+      )}
 
       {chosen > 0 && view === "list" && canBulk && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 p-2">
@@ -1414,28 +1646,21 @@ function LeadsWorkspace() {
           hasFilters={hasFilters}
           hasAnyWithoutFilters={hasAnyWithoutFilters}
           onClearFilters={clearFilters}
-          createAction={canCreate && !atLeadLimit ? { label: "New Lead", onClick: openCreate } : undefined}
+          createAction={canCreate && !atLeadLimit ? { label: "New Lead", onClick: openCreateFresh } : undefined}
         />
       )}
 
       {view === "kanban" && (
-        <div className="space-y-2">
-          {total > BOARD_PAGE_SIZE && (
-            <Alert>
-              <AlertTitle>Showing the first {BOARD_PAGE_SIZE} of {total.toLocaleString("en-IN")} leads</AlertTitle>
-              <AlertDescription>
-                The board loads one page at a time. Narrow the filters, or use the List view to reach the rest.
-              </AlertDescription>
-            </Alert>
-          )}
-          <KanbanBoard
-            leads={leads}
-            statuses={statuses}
-            owners={owners}
-            onOpen={setDetailLeadId}
-            onMoveLead={canUpdate ? handleMoveLead : undefined}
-          />
-        </div>
+        <KanbanBoard
+          columns={board?.columns ?? []}
+          owners={owners}
+          isLoading={boardLoading}
+          onOpen={setDetailLeadId}
+          onMoveLead={canUpdate ? handleMoveLead : undefined}
+          onLoadMore={handleLoadMoreColumn}
+          loadingColumnId={loadingColumnId}
+          onQuickAdd={canCreate && !atLeadLimit ? handleQuickAdd : undefined}
+        />
       )}
 
       {view === "deleted" && canDelete && (
@@ -1490,6 +1715,17 @@ function LeadsWorkspace() {
         onConvertToClient={canConvertToClient ? handleConvertLeadToClient : undefined}
         convertingToClient={convertingClientLeadId === detailLeadId && convertingClientLeadId !== null}
         attachments={storageOn ? { canUpload: canUpdate, canDelete: canUpdate } : undefined}
+      />
+
+      {/* LD-F3's builder. Its field list, operators and choice-list options all
+          come from the API, so it can only build something the server takes. */}
+      <AdvancedFilterDialog
+        open={filterDialogOpen}
+        onOpenChange={setFilterDialogOpen}
+        catalog={filterFields}
+        references={filterReferences}
+        value={advancedFilter}
+        onApply={applyAdvancedFilter}
       />
 
       <StageReasonDialog

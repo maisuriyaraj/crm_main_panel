@@ -12,48 +12,61 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 
-import { MessageSquareWarning } from "lucide-react";
+import { MessageSquareWarning, Plus } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { KanbanCard } from "@/components/leads/kanban-card";
-import { OUTCOME_LABEL, stageOutcome, type Lead, type LeadOwner, type LeadStage } from "@/lib/leads/types";
+import { OUTCOME_LABEL, type Lead, type LeadBoardColumn, type LeadOwner } from "@/lib/leads/types";
+
+// The board reads the same list the table does, grouped by stage on the server
+// (LD-V2): one column per stage, each with its own count and its own page of
+// cards. So the filters, the search, the sort and the member's record scope are
+// the table's, and switching view never shows a different set of leads.
 
 interface KanbanColumnProps {
-  stage: LeadStage;
-  leads: Lead[];
+  column: LeadBoardColumn;
   owners: LeadOwner[];
   onOpen: (leadId: string) => void;
+  // Absent when the column has no more cards, or while one is loading.
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
+  // Absent when the member cannot create a lead, or for the "No stage" column,
+  // which is not a stage a new lead can be put on.
+  onQuickAdd?: () => void;
 }
 
-function KanbanColumn({ stage, leads, owners, onOpen }: KanbanColumnProps) {
-  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+function KanbanColumn({ column, owners, onOpen, onLoadMore, loadingMore, onQuickAdd }: KanbanColumnProps) {
+  // A lead with no stage is not a drop target: there is no stage to move it to.
+  const { setNodeRef, isOver } = useDroppable({ id: column.statusId ?? "__unstaged__", disabled: !column.statusId });
 
-  const totalValue = leads.reduce((sum, lead) => sum + (lead.value ?? 0), 0);
-  // A stage that closes a lead, and one that asks for a reason first, both say
-  // so on the column: the member sees it before they drag, not after.
-  const outcome = stageOutcome(stage);
+  const outcome = column.isWon ? "won" : column.isLost ? "lost" : null;
+  const loadedValue = column.leads.reduce((sum, lead) => sum + (lead.value ?? 0), 0);
 
   return (
     <div className="flex w-72 shrink-0 flex-col rounded-lg border border-border bg-muted/30">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: stage.color }} />
-          <span className="truncate text-sm font-medium">{stage.name}</span>
-          <span className="text-xs text-muted-foreground">{leads.length}</span>
+          {column.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: column.color }} />}
+          <span className="truncate text-sm font-medium">{column.name}</span>
+          {/* The count is the server's, for the whole column — not how many cards
+              happen to be loaded. */}
+          <span className="text-xs text-muted-foreground">{column.count.toLocaleString("en-IN")}</span>
           {outcome && (
             <Badge variant={outcome === "won" ? "default" : "destructive"} className="shrink-0 text-[10px]">
               {OUTCOME_LABEL[outcome]}
             </Badge>
           )}
-          {stage.requiresReason && (
+          {column.requiresReason && (
             <span className="shrink-0 text-muted-foreground" title="Moving a lead here needs a reason">
               <MessageSquareWarning className="h-3.5 w-3.5" />
             </span>
           )}
         </div>
-        {totalValue > 0 && (
-          <span className="text-xs text-muted-foreground">₹{totalValue.toLocaleString("en-IN")}</span>
+        {loadedValue > 0 && (
+          <span className="text-xs text-muted-foreground">₹{loadedValue.toLocaleString("en-IN")}</span>
         )}
       </div>
 
@@ -64,27 +77,60 @@ function KanbanColumn({ stage, leads, owners, onOpen }: KanbanColumnProps) {
           isOver && "bg-accent/50",
         )}
       >
-        {leads.map((lead) => (
+        {column.leads.map((lead) => (
           <KanbanCard key={lead.id} lead={lead} owners={owners} onOpen={onOpen} />
         ))}
-        {leads.length === 0 && (
+
+        {column.leads.length === 0 && (
           <p className="px-2 py-4 text-center text-xs text-muted-foreground">No leads in this stage</p>
         )}
+
+        {loadingMore && <Skeleton className="h-16 w-full" />}
+
+        {/* Load-on-scroll in its honest form: the column says how many more
+            there are and fetches the next page when asked. An automatic
+            scroll trigger would fire while a card is being dragged. */}
+        {onLoadMore && !loadingMore && (
+          <Button type="button" variant="ghost" size="sm" onClick={onLoadMore}>
+            Load more ({(column.count - column.leads.length).toLocaleString("en-IN")} left)
+          </Button>
+        )}
       </div>
+
+      {onQuickAdd && (
+        <div className="border-t border-border p-1">
+          <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={onQuickAdd}>
+            <Plus className="h-4 w-4" /> Add lead here
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
 
 interface KanbanBoardProps {
-  leads: Lead[];
-  statuses: LeadStage[];
+  columns: LeadBoardColumn[];
   owners: LeadOwner[];
   onOpen: (leadId: string) => void;
   // Absent when the user can't change stages: cards then don't drag.
   onMoveLead?: (leadId: string, newStatusId: string) => void;
+  onLoadMore?: (statusId: string) => void;
+  loadingColumnId?: string | null;
+  // Opens the lead form with that stage already chosen.
+  onQuickAdd?: (statusId: string) => void;
+  isLoading?: boolean;
 }
 
-export function KanbanBoard({ leads, statuses, owners, onOpen, onMoveLead }: KanbanBoardProps) {
+export function KanbanBoard({
+  columns,
+  owners,
+  onOpen,
+  onMoveLead,
+  onLoadMore,
+  loadingColumnId,
+  onQuickAdd,
+  isLoading = false,
+}: KanbanBoardProps) {
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -98,10 +144,10 @@ export function KanbanBoard({ leads, statuses, owners, onOpen, onMoveLead }: Kan
     [],
   );
 
-  const stages = [...statuses].sort((a, b) => a.sortOrder - b.sortOrder);
+  const loadedLeads = useMemo(() => columns.flatMap((column) => column.leads), [columns]);
 
   const handleDragStart = (event: DragStartEvent) => {
-    const lead = leads.find((l) => l.id === event.active.id);
+    const lead = loadedLeads.find((candidate) => candidate.id === event.active.id);
     setActiveLead(lead ?? null);
   };
 
@@ -112,7 +158,8 @@ export function KanbanBoard({ leads, statuses, owners, onOpen, onMoveLead }: Kan
 
     const leadId = String(active.id);
     const newStatusId = String(over.id);
-    const lead = leads.find((l) => l.id === leadId);
+    if (newStatusId === "__unstaged__") return;
+    const lead = loadedLeads.find((candidate) => candidate.id === leadId);
     if (lead && lead.statusId !== newStatusId) {
       onMoveLead?.(leadId, newStatusId);
     }
@@ -120,34 +167,50 @@ export function KanbanBoard({ leads, statuses, owners, onOpen, onMoveLead }: Kan
 
   const handleDragCancel = () => setActiveLead(null);
 
-  return (
-      <DndContext
-        sensors={onMoveLead ? sensors : noSensors}
-        autoScroll={autoScroll}
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
-        onDragCancel={handleDragCancel}
-      >
-        <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4">
-          {stages.map((stage) => (
-            <KanbanColumn
-              key={stage.id}
-              stage={stage}
-              leads={leads.filter((lead) => lead.statusId === stage.id)}
-              owners={owners}
-              onOpen={onOpen}
-            />
-          ))}
-          <div aria-hidden className="w-4 shrink-0" />
-        </div>
+  if (isLoading && columns.length === 0) {
+    return (
+      <div className="flex gap-3 overflow-x-auto pb-4">
+        {[0, 1, 2, 3].map((index) => (
+          <Skeleton key={index} className="h-64 w-72 shrink-0" />
+        ))}
+      </div>
+    );
+  }
 
-        <DragOverlay>
-          {activeLead ? (
-            <div className="w-72">
-              <KanbanCard lead={activeLead} owners={owners} onOpen={() => { }} dragOverlay />
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+  return (
+    <DndContext
+      sensors={onMoveLead ? sensors : noSensors}
+      autoScroll={autoScroll}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
+    >
+      <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4">
+        {columns.map((column) => (
+          <KanbanColumn
+            key={column.statusId ?? "unstaged"}
+            column={column}
+            owners={owners}
+            onOpen={onOpen}
+            onLoadMore={
+              column.hasMore && column.statusId && onLoadMore
+                ? () => onLoadMore(column.statusId as string)
+                : undefined
+            }
+            loadingMore={!!column.statusId && loadingColumnId === column.statusId}
+            onQuickAdd={column.statusId && onQuickAdd ? () => onQuickAdd(column.statusId as string) : undefined}
+          />
+        ))}
+        <div aria-hidden className="w-4 shrink-0" />
+      </div>
+
+      <DragOverlay>
+        {activeLead ? (
+          <div className="w-72">
+            <KanbanCard lead={activeLead} owners={owners} onOpen={() => { }} dragOverlay />
+          </div>
+        ) : null}
+      </DragOverlay>
+    </DndContext>
   );
 }

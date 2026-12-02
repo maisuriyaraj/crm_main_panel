@@ -224,3 +224,35 @@ export const resolveOwnerName = (owners: LeadOwner[], id?: string): string => {
   if (!id) return "Unknown";
   return owners.find((owner) => owner.id === id)?.fullName ?? "Inactive member";
 };
+
+// ─── The board (LD-V2, LD-V5) ────────────────────────────────────────────────
+
+// One column of the Kanban board: a stage, how many leads match the current
+// filters in it, and the cards loaded so far. The API answers one page of cards
+// per column, so a column tracks its own paging and loads more as it is
+// scrolled — every other column is left alone.
+export interface LeadBoardColumn {
+  // Null for the one column holding leads that have no stage yet.
+  statusId: string | null;
+  name: string;
+  color?: string;
+  sortOrder: number;
+  isWon: boolean;
+  isLost: boolean;
+  requiresReason: boolean;
+  count: number;
+  leads: Lead[];
+  page: number;
+  hasMore: boolean;
+}
+
+export interface LeadBoard {
+  pipelineId: string;
+  pipelineName: string;
+  stages: LeadStage[];
+  columns: LeadBoardColumn[];
+  // The count for the current filters across the whole board, so the board and
+  // the table show the same number.
+  totalMatching: number;
+  perPage: number;
+}

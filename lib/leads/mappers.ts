@@ -11,6 +11,8 @@ import type {
   Lead,
   LeadActivity,
   LeadActivityType,
+  LeadBoard,
+  LeadBoardColumn,
   LeadCallStatus,
   LeadCustomFieldDefinition,
   LeadCustomFieldType,
@@ -252,4 +254,30 @@ export const mapLeadPayloadToApi = (values: LeadFormPayload) => ({
   description: orNull(values.description),
   tags: values.tags,
   ...(values.customFields ? { custom_fields: values.customFields } : {}),
+});
+
+// The board as the API answers it. Each column carries its own page of cards and
+// its own count, so the board can load one column further without touching the
+// others.
+export const mapLeadBoardColumnFromApi = (raw: any): LeadBoardColumn => ({
+  statusId: raw.status_id === null || raw.status_id === undefined ? null : String(raw.status_id),
+  name: raw.name,
+  color: raw.color ?? undefined,
+  sortOrder: raw.sort_order ?? 0,
+  isWon: !!raw.is_won,
+  isLost: !!raw.is_lost,
+  requiresReason: !!raw.requires_reason,
+  count: Number(raw.count ?? 0),
+  leads: (raw.leads ?? []).map(mapLeadFromApi),
+  page: Number(raw.pagination?.page ?? 1),
+  hasMore: raw.has_more === true,
+});
+
+export const mapLeadBoardFromApi = (raw: any): LeadBoard => ({
+  pipelineId: String(raw?.pipeline?.id ?? ""),
+  pipelineName: raw?.pipeline?.name ?? "",
+  stages: (raw?.stages ?? []).map(mapLeadStatusFromApi),
+  columns: (raw?.columns ?? []).map(mapLeadBoardColumnFromApi),
+  totalMatching: Number(raw?.total_matching ?? 0),
+  perPage: Number(raw?.per_page ?? 10),
 });

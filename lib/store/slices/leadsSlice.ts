@@ -5,14 +5,18 @@ import {
   mapCustomFieldFromApi,
   mapDuplicateResultFromApi,
   mapLeadActivityFromApi,
+  mapLeadBoardFromApi,
   mapLeadFromApi,
   mapLeadNoteFromApi,
   mapLeadPicklistFromApi,
   mapLeadStatusFromApi,
 } from "@/lib/leads/mappers";
+import { mapFilterFieldsFromApi, type FilterFieldCatalog } from "@/lib/leads/advanced-filter";
 import type {
   Lead,
   LeadActivity,
+  LeadBoard,
+  LeadBoardColumn,
   LeadCustomFieldDefinition,
   LeadNote,
   LeadPicklistEntry,
@@ -30,6 +34,20 @@ interface LeadsState {
   emptyState: ListEmptyState | null;
   isLoading: boolean;
   error: string | null;
+
+  // How many leads the current filters match, whatever page is on screen. Both
+  // the table and the board show it, so it is read from whichever of the two
+  // answered rather than counted in the browser.
+  totalMatching: number;
+
+  // The Kanban board, grouped by stage, each column with its own paging.
+  board: LeadBoard | null;
+  boardLoading: boolean;
+  boardError: string | null;
+
+  // What the advanced filter builder may offer. Loaded once per screen.
+  filterFields: FilterFieldCatalog | null;
+  filterFieldsLoading: boolean;
 
   // The organization's boards, and the one the screen is showing. `statuses`
   // always holds that one pipeline's stages, never a mix.
@@ -64,6 +82,15 @@ const initialState: LeadsState = {
   emptyState: null,
   isLoading: false,
   error: null,
+
+  totalMatching: 0,
+
+  board: null,
+  boardLoading: false,
+  boardError: null,
+
+  filterFields: null,
+  filterFieldsLoading: false,
 
   // Without a starting value the pipeline selector reads `undefined.length`
   // on the first render, before the boards have been fetched.
@@ -107,6 +134,7 @@ export const reqToGetLeads = createAsyncThunk<
         pagination: mapPaginationFromApi(response.data?.pagination),
         hasAnyWithoutFilters: response.data?.has_any_without_filters !== false,
         emptyState: mapEmptyStateFromApi(response.data?.empty_state),
+        totalMatching: Number(response.data?.total_matching ?? response.data?.pagination?.total ?? 0),
       };
     } catch (error: any) {
       onFailure?.(error);
@@ -332,6 +360,111 @@ export const reqToChangeLeadStage = createAsyncThunk<
 
       return rejectWithValue({
         message: error?.response?.data?.message || "Failed to change lead stage",
+      });
+    }
+  }
+);
+
+// The table's inline edit of stage and owner. A lighter door onto the same
+// update: the API takes these two fields only, applies every rule a full edit
+// applies, and answers the whole lead so an optimistic row can be put right.
+export const reqToQuickEditLead = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToQuickEditLead",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const { id, ...rest } = data;
+      const response = await Axios.patch(`${apiRoutes.leads}/${id}/quick-edit`, rest);
+
+      onSuccess?.(response.data);
+
+      return mapLeadFromApi(response.data?.data);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to update lead",
+      });
+    }
+  }
+);
+
+// The board: the same filters, search and sort as the table, grouped into one
+// column per stage. Kept separate from the list so switching view does not
+// overwrite the table's own page.
+export const reqToGetLeadBoard = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadBoard",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leadsKanban, { params: data ?? {} });
+
+      onSuccess?.(response.data);
+
+      return mapLeadBoardFromApi(response.data?.data);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load the board",
+      });
+    }
+  }
+);
+
+// One column's next page of cards, for load-on-scroll. The answer holds that one
+// column, which is merged into the board the reducer already has.
+export const reqToGetLeadBoardColumn = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadBoardColumn",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leadsKanban, { params: data ?? {} });
+
+      onSuccess?.(response.data);
+
+      const board = mapLeadBoardFromApi(response.data?.data);
+      return { column: board.columns[0] ?? null };
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load more cards",
+      });
+    }
+  }
+);
+
+// What the advanced filter builder may offer: every field, the operators each
+// one allows, and a choice list's options. Served rather than written out here,
+// so a field this organization adds appears without a release.
+export const reqToGetLeadFilterFields = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadFilterFields",
+  async ({ data: _data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leadsFilterFields);
+
+      onSuccess?.(response.data);
+
+      return mapFilterFieldsFromApi(response.data?.data);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load filter fields",
       });
     }
   }
@@ -890,10 +1023,71 @@ const leadsSlice = createSlice({
       state.pagination = action.payload.pagination;
       state.hasAnyWithoutFilters = action.payload.hasAnyWithoutFilters;
       state.emptyState = action.payload.emptyState;
+      state.totalMatching = action.payload.totalMatching;
     });
     builder.addCase(reqToGetLeads.rejected, (state, action) => {
       state.isLoading = false;
       state.error = action.payload?.message || "An error occurred";
+    });
+
+    // An inline edit deliberately does not set `isLoading`: the row has already
+    // changed on screen and a loading state would undo that. What comes back is
+    // the lead as it was really saved, so the row is replaced with it — which is
+    // what puts an optimistic row right when the server trimmed or changed
+    // something the screen guessed at.
+    builder.addCase(reqToQuickEditLead.fulfilled, (state, action) => {
+      const saved: Lead | undefined = action.payload;
+      if (!saved?.id) return;
+      state.leads = state.leads.map((lead) => (lead.id === saved.id ? saved : lead));
+      if (state.board) {
+        state.board.columns = state.board.columns.map((column) => ({
+          ...column,
+          leads: column.leads.map((lead) => (lead.id === saved.id ? saved : lead)),
+        }));
+      }
+    });
+
+    builder.addCase(reqToGetLeadBoard.pending, (state) => {
+      state.boardLoading = true;
+      state.boardError = null;
+    });
+    builder.addCase(reqToGetLeadBoard.fulfilled, (state, action) => {
+      state.boardLoading = false;
+      state.boardError = null;
+      state.board = action.payload;
+      // The board's own count is the same number the table shows for the same
+      // filters, so the two views can never disagree about it.
+      state.totalMatching = action.payload.totalMatching;
+    });
+    builder.addCase(reqToGetLeadBoard.rejected, (state, action) => {
+      state.boardLoading = false;
+      state.boardError = action.payload?.message || "An error occurred";
+    });
+
+    // One column loaded further: its new cards are appended, and every other
+    // column is left exactly as it was.
+    builder.addCase(reqToGetLeadBoardColumn.fulfilled, (state, action) => {
+      const next: LeadBoardColumn | null = action.payload?.column ?? null;
+      if (!state.board || !next) return;
+      state.board.columns = state.board.columns.map((column) => {
+        if (column.statusId !== next.statusId) return column;
+        const known = new Set(column.leads.map((lead) => lead.id));
+        return {
+          ...next,
+          leads: [...column.leads, ...next.leads.filter((lead) => !known.has(lead.id))],
+        };
+      });
+    });
+
+    builder.addCase(reqToGetLeadFilterFields.pending, (state) => {
+      state.filterFieldsLoading = true;
+    });
+    builder.addCase(reqToGetLeadFilterFields.fulfilled, (state, action) => {
+      state.filterFieldsLoading = false;
+      state.filterFields = action.payload;
+    });
+    builder.addCase(reqToGetLeadFilterFields.rejected, (state) => {
+      state.filterFieldsLoading = false;
     });
 
     builder.addCase(reqToGetLead.pending, (state) => {

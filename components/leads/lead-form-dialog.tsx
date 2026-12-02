@@ -108,7 +108,9 @@ const leadFormSchema = z
 
 export type LeadFormValues = z.infer<typeof leadFormSchema>;
 
-const buildEmptyValues = (statuses: LeadStage[]): LeadFormValues => ({
+// `defaultStageId` is the board column a quick-add was started from, so the new
+// lead lands in the column the member clicked rather than the first stage.
+const buildEmptyValues = (statuses: LeadStage[], defaultStageId?: string): LeadFormValues => ({
   fullName: "",
   firstName: "",
   lastName: "",
@@ -120,7 +122,7 @@ const buildEmptyValues = (statuses: LeadStage[]): LeadFormValues => ({
   website: "",
   priority: "medium",
   temperature: "warm",
-  statusId: statuses[0]?.id ?? "",
+  statusId: (defaultStageId && statuses.some((stage) => stage.id === defaultStageId) ? defaultStageId : statuses[0]?.id) ?? "",
   assignedTo: "",
   sourceId: "",
   channelId: "",
@@ -240,6 +242,8 @@ interface LeadFormDialogProps {
   // The board the new lead joins, shown so nobody has to guess. Moving a lead
   // to another board is a separate step, because its stage has to move with it.
   pipelineName?: string;
+  // The stage a new lead should start on, when the member asked for one.
+  defaultStageId?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onSubmit: (values: LeadFormValues) => void;
@@ -255,6 +259,7 @@ export function LeadFormDialog({
   channels,
   customFields,
   pipelineName,
+  defaultStageId,
   open: controlledOpen,
   onOpenChange,
   onSubmit,
@@ -268,7 +273,7 @@ export function LeadFormDialog({
 
   const form = useForm<LeadFormValues>({
     resolver: zodResolver(leadFormSchema),
-    defaultValues: buildEmptyValues(statuses),
+    defaultValues: buildEmptyValues(statuses, defaultStageId),
   });
 
   useEffect(() => {
@@ -276,10 +281,10 @@ export function LeadFormDialog({
     form.reset(
       mode === "edit" && initialLead
         ? toFormValues(initialLead, customFields)
-        : { ...buildEmptyValues(statuses), customFields: toFormCustomFields(customFields) },
+        : { ...buildEmptyValues(statuses, defaultStageId), customFields: toFormCustomFields(customFields) },
     );
     setMoreOpen(false);
-  }, [open, mode, initialLead, statuses, customFields, form]);
+  }, [open, mode, initialLead, statuses, customFields, defaultStageId, form]);
 
   // A retired entry stays listed while a lead still carries it, so editing that
   // lead's other fields does not quietly change where it came from.

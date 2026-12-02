@@ -1,6 +1,7 @@
 "use client";
 
 import { useDraggable } from "@dnd-kit/core";
+import { Phone } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -15,6 +16,14 @@ const CALL_DOT: Record<Lead["lastCallStatus"], string> = {
   follow_up: "bg-chart-4",
   not_answered: "bg-destructive",
   none: "bg-muted-foreground",
+};
+
+// The same outcome colours as the dot, for the phone icon beside the number.
+const CALL_TEXT: Record<Lead["lastCallStatus"], string> = {
+  answered: "text-chart-2",
+  follow_up: "text-chart-4",
+  not_answered: "text-destructive",
+  none: "text-muted-foreground",
 };
 
 const TEMPERATURE_DOT: Record<Lead["temperature"], string> = {
@@ -82,6 +91,26 @@ export function KanbanCard({ lead, owners, onOpen, dragOverlay }: KanbanCardProp
             />
           </div>
         </div>
+
+        {/* The mobile is on the card so a card is enough to make the call, and
+            it is a link rather than text for the same reason. The click must not
+            also open the lead. */}
+        {lead.mobile && (
+          <a
+            href={`tel:${lead.mobile}`}
+            onClick={(event) => event.stopPropagation()}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:underline"
+          >
+            <Phone className={cn("h-3 w-3", CALL_TEXT[lead.lastCallStatus ?? "none"])} />
+            {lead.mobile}
+          </a>
+        )}
+
+        {lead.sourceName && (
+          <p className="truncate text-xs text-muted-foreground" title={`Source: ${lead.sourceName}`}>
+            {lead.sourceName}
+          </p>
+        )}
 
         {typeof lead.value === "number" && (
           <p className="text-sm font-semibold">₹{lead.value.toLocaleString("en-IN")}</p>

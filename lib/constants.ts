@@ -101,6 +101,11 @@ export const apiRoutes = {
     leadPipelines: "/leads/pipelines",
     leadNotes: "/leads/notes",
     leadsExport: "/leads/export",
+    // The board, grouped by stage, and the advanced filter builder: its field
+    // catalog and the POST that takes a condition tree too long for a URL.
+    leadsKanban: "/leads/kanban",
+    leadsFilterFields: "/leads/filter-fields",
+    leadsSearchAdvanced: "/leads/search-advanced",
     // The two tenant-owned lead picklists and the fields a tenant adds to its
     // own leads. Reading them needs only leads.view; shaping them needs
     // leads.pipeline.manage, the same key that gates the pipeline.
