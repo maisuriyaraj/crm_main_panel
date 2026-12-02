@@ -71,6 +71,18 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
     RESTORE_PERIOD_OVER: "This lead was deleted more than 30 days ago, so it can no longer be restored.",
     // Exports
     EXPORT_TOO_LARGE: "This export has more than 10,000 rows. Narrow the filters and try again.",
+    // Importing leads from a file. FILE_REQUIRED and FILE_TOO_LARGE are not here:
+    // they already speak about an image further down, for the logo upload, so the
+    // import answers those two itself in lib/leads/import.
+    UNSUPPORTED_IMPORT_FILE: "That kind of file can't be imported. Use a CSV file or an Excel .xlsx file.",
+    IMPORT_FILE_UNREADABLE: "That Excel file couldn't be read. Save it again as .xlsx, or export it as a CSV.",
+    IMPORT_FILE_EMPTY: "That file has no rows to import.",
+    IMPORT_TOO_MANY_ROWS: "That file has more than 10,000 rows. Split it into smaller files and import them one at a time.",
+    IMPORT_TOO_MANY_COLUMNS: "That file has more than 100 columns. Remove the ones you don't need and try again.",
+    IMPORT_MAPPING_INCOMPLETE: "Map at least one of Full name, First name, Last name, Email or Mobile: a lead needs one of them.",
+    IMPORT_ALREADY_STARTED: "This import has already been started. Check its progress, or upload the file again.",
+    IMPORT_FILE_GONE: "The uploaded file is no longer available. Upload it again.",
+    IMPORT_NOT_FOUND: "That import no longer exists, or it isn't yours to open.",
     // Session and subscription
     SESSION_REVOKED: "Your session has ended. Please sign in again.",
     // Support (impersonation) sessions

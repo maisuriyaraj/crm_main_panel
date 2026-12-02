@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Filter, Phone, Plus, Settings2 } from "lucide-react";
+import { Filter, Phone, Plus, Settings2, Upload } from "lucide-react";
 
 import { notify } from "@/lib/commonFunctions";
 import { cn } from "@/lib/utils";
@@ -101,6 +101,8 @@ import { KanbanBoard } from "@/components/leads/kanban-board";
 import { PipelineSelector } from "@/components/leads/pipeline-selector";
 import { PipelineSettingsDialog } from "@/components/leads/pipeline-settings-dialog";
 import { StageReasonDialog, type StageReasonRequest } from "@/components/leads/stage-reason-dialog";
+import { BulkTagsDialog } from "@/components/leads/bulk-tags-dialog";
+import { LeadImportDialog } from "@/components/leads/lead-import-dialog";
 import { LeadDetailSheet } from "@/components/leads/lead-detail-sheet";
 import { LeadAnalytics } from "@/components/leads/lead-analytics";
 import { NoAccess } from "@/components/auth/no-access";
@@ -271,6 +273,7 @@ function LeadsWorkspace() {
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
   const [leadSettingsOpen, setLeadSettingsOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   // A create the API refused as a duplicate, with the matches it sent back and
   // the body to send again if the member says to add it anyway (LD-A1).
   const [duplicate, setDuplicate] = useState<DuplicateLeadResult | null>(null);
@@ -749,6 +752,22 @@ function LeadsWorkspace() {
 
   const handleBulkAssign = (ownerId: string) =>
     runBulk(reqToBulkUpdateLeads, { data: { assigned_to: ownerId } }, `Reassigned ${chosen} lead(s).`, "Couldn't reassign leads. Please try again.");
+
+  // The API takes a change, not a list: tags named here are added to each
+  // selected lead and the others taken off, and every lead's remaining tags are
+  // left alone. Empty sides are left out so nothing says "change nothing".
+  const handleBulkTags = ({ add, remove }: { add: string[]; remove: string[] }) =>
+    runBulk(
+      reqToBulkUpdateLeads,
+      {
+        data: {
+          ...(add.length ? { add_tags: add } : {}),
+          ...(remove.length ? { remove_tags: remove } : {}),
+        },
+      },
+      `Tags updated on ${chosen} lead(s).`,
+      "Couldn't update tags. Please try again.",
+    );
 
   // A lead that is on screen right now, wherever it is: the table's page or one
   // of the board's columns. Only its name and current stage are read from it,
@@ -1324,6 +1343,14 @@ function LeadsWorkspace() {
         {canExport && (
           <ExportButton path={apiRoutes.leadsExport} params={exportParams} fileName="leads" scopeLabel={exportScope} />
         )}
+        {/* Importing creates leads, so it follows the same permission as New
+            Lead. It is still offered at the plan's limit: an import reports
+            which rows did not fit instead of refusing the whole file. */}
+        {canCreate && (
+          <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+            <Upload className="h-4 w-4" /> Import leads
+          </Button>
+        )}
         <LeadFormDialog
           mode={formMode}
           initialLead={editLead ?? undefined}
@@ -1595,6 +1622,10 @@ function LeadsWorkspace() {
             </SelectContent>
           </Select>
 
+          {/* Tags are a change, not a value, so they need a dialog of their own
+              rather than a dropdown in the bar. */}
+          <BulkTagsDialog count={chosen} allMatching={allMatching} onApply={handleBulkTags} />
+
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button size="sm" variant="destructive">Delete</Button>
@@ -1727,6 +1758,21 @@ function LeadsWorkspace() {
         value={advancedFilter}
         onApply={applyAdvancedFilter}
       />
+
+      {/* LD-A5. The imported leads land on the board the member is looking at,
+          which is also the board a Stage column in the file is matched against. */}
+      {canCreate && (
+        <LeadImportDialog
+          open={importOpen}
+          onOpenChange={setImportOpen}
+          pipelineId={activePipelineId ?? undefined}
+          pipelineName={pipelines.find((pipeline) => pipeline.id === activePipelineId)?.name}
+          onFinished={() => {
+            refreshLeads();
+            refreshUsage();
+          }}
+        />
+      )}
 
       <StageReasonDialog
         request={reasonRequest}

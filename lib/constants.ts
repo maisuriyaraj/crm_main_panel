@@ -115,6 +115,11 @@ export const apiRoutes = {
     // Asks whether this email or mobile is already on a lead, before the Add
     // Lead form submits.
     leadDuplicateCheck: "/leads/check-duplicates",
+    // Importing leads from a CSV or Excel file. The preview reads the file and
+    // answers its columns; the second one starts the background job. Its status
+    // and its row-by-row report hang off the job's own id.
+    leadsImportPreview: "/leads/import/preview",
+    leadsImport: "/leads/import",
     contacts: "/contacts",
     contactNotes: "/contacts/notes",
     contactsExport: "/contacts/export",

@@ -12,6 +12,7 @@ import teamAuditReducer from "./slices/teamAuditSlice";
 import teamsReducer from "./slices/teamsSlice";
 import permissionCatalogReducer from "./slices/permissionCatalogSlice";
 import leadAttachmentsReducer from "./slices/leadAttachmentsSlice";
+import leadImportReducer from "./slices/leadImportSlice";
 import featuresReducer from "./slices/featuresSlice";
 import onboardingReducer from "./slices/onboardingSlice";
 import adIntegrationsReducer from "./slices/adIntegrationsSlice";
@@ -43,6 +44,7 @@ const appReducer = combineReducers({
   teams: teamsReducer,
   permissionCatalog: permissionCatalogReducer,
   leadAttachments: leadAttachmentsReducer,
+  leadImport: leadImportReducer,
   features: featuresReducer,
   onboarding: onboardingReducer,
   adIntegrations: adIntegrationsReducer,
