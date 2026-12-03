@@ -930,7 +930,7 @@ export function LeadFormDialog({
                       <FormItem>
                         <FormLabel className="flex items-center gap-1">
                           Campaign
-                          <FieldHelp text="The ad campaign this lead came from. Filled in automatically once ad lead forms are connected." />
+                          <FieldHelp text="The ad campaign this lead came from. Filled in by itself for a lead that arrived through a Meta or Google lead form." />
                         </FormLabel>
                         <p className="text-sm text-muted-foreground">
                           {initialLead.adCampaign?.name ?? "Not linked to a campaign"}

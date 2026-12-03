@@ -11,6 +11,7 @@ export type AdManagerTabKey =
   | "audiences"
   | "ab-testing"
   | "analytics"
+  | "lead-forms"
   | "connections";
 
 export type AdManagerTab = {
@@ -54,13 +55,18 @@ export const AD_MANAGER_TABS: AdManagerTab[] = [
     built: false,
     blurb: "Analytics brings the spend, reach and conversion figures together into charts across every platform.",
   },
+  // Not one of the product's six tabs either. It sits beside Connections because
+  // it is about the same thing — what a connected platform is set up to do — and
+  // because a form that is not being watched is the commonest reason somebody is
+  // waiting for leads that never arrive.
+  { key: "lead-forms", label: "Lead forms", route: pageRoutes.adsManagerLeadForms, built: true },
   // Not one of the product's six tabs, but the page the switcher's "Connect"
   // links and every "connect again" notice already point at, so it belongs in
   // the same strip rather than being reachable only from the sidebar.
   { key: "connections", label: "Connections", route: pageRoutes.adsManager, built: true },
 ];
 
-export const SIX_TABS = AD_MANAGER_TABS.filter((tab) => tab.key !== "connections");
+export const SIX_TABS = AD_MANAGER_TABS.filter((tab) => tab.key !== "connections" && tab.key !== "lead-forms");
 
 export const tabByKey = (key: AdManagerTabKey) => AD_MANAGER_TABS.find((tab) => tab.key === key);
 

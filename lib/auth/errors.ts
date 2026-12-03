@@ -170,6 +170,12 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
     // refused refresh is never something the member has to fix.
     SYNC_TOO_SOON: "This platform was refreshed a moment ago. Try again in a few minutes.",
     SYNC_IN_PROGRESS: "A refresh is already running. The figures will update in a moment.",
+    // Lead forms feeding the CRM. A mapping that cannot work is refused while the
+    // member is looking at it, rather than quietly collecting nothing for weeks.
+    CONTACT_FIELD_REQUIRED: "Point one question at Email or Mobile first. Without one of them a new lead can't be matched to the people you already have, or contacted.",
+    UNKNOWN_PAGE: "That page isn't one this Meta connection can reach any more. Reload the list and choose again.",
+    PAGE_ACCESS_MISSING: "OrbitOps wasn't given access to that page, so its leads can't be read. Connect Meta again and allow the page.",
+    PAGE_SUBSCRIBE_FAILED: "Meta wouldn't let OrbitOps listen to that page for new leads, so nothing was saved. Check the page's permissions and try again.",
 };
 
 export const apiErrorCode = (error: unknown): string | undefined =>

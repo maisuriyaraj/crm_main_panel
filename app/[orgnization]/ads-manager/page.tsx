@@ -42,6 +42,7 @@ function AdsManagerOverview() {
   const canSeeConnections = canAll(["ads.view", "organization.settings.manage"]);
   const result = callbackMessage(search);
   const campaignsHref = buildOrgRoute(params?.orgnization ?? "", pageRoutes.adsManagerCampaigns);
+  const leadFormsHref = buildOrgRoute(params?.orgnization ?? "", pageRoutes.adsManagerLeadForms);
 
   if (!can("ads.view")) return <NoAccess title="Ads Manager" area="Ads Manager" module="ads" />;
 
@@ -75,6 +76,16 @@ function AdsManagerOverview() {
           <section className="space-y-3">
             <h2 className="text-lg font-semibold">Platforms</h2>
             <AdIntegrationsPanel returnTo="settings" showSync />
+            {/* Connecting a platform does not by itself bring any lead in: a form
+                still has to be matched to lead fields and switched on, and somebody
+                waiting for leads that never arrive has usually missed that step. */}
+            <p className="text-sm text-muted-foreground">
+              Connected a platform?{" "}
+              <Link className="underline" href={leadFormsHref}>
+                Set up its lead forms
+              </Link>{" "}
+              to have the people who fill them in come straight into your leads.
+            </p>
           </section>
           {whatsappOn && (
             <section className="space-y-3">

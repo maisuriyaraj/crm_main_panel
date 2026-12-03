@@ -94,8 +94,9 @@ export interface LeadCustomFieldDefinition {
 // What a lead holds for its organization's own fields, keyed by the field's key.
 export type LeadCustomFieldValues = Record<string, string | number | boolean | null>;
 
-// The campaign a lead came from. Read-only in this panel: nothing fills it in
-// automatically until the lead-form integrations exist.
+// The campaign a lead came from. Read-only in this panel: a lead that arrived
+// through a Meta or Google lead form has it filled in by the platform's own
+// reference to the campaign, so nobody types it.
 export interface LeadCampaignRef {
   id: string;
   name?: string;

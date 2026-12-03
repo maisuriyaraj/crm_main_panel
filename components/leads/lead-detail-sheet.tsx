@@ -71,6 +71,7 @@ import { LeadFollowups } from "@/components/leads/lead-followups";
 import { InlinePicker } from "@/components/leads/inline-picker";
 import { InlineText } from "@/components/leads/inline-text";
 import { TagInput } from "@/components/leads/tag-input";
+import { LeadOriginLine } from "@/components/leads/lead-origin";
 
 const ACTIVITY_TYPES: LeadActivityType[] = ["call", "email", "meeting", "note", "whatsapp", "sms", "demo"];
 
@@ -415,11 +416,10 @@ export function LeadDetailSheet({
             <p className="text-muted-foreground">
               Last call: <span className="text-foreground">{CALL_STATUS_LABEL[lead.lastCallStatus ?? "none"]}</span>
             </p>
-            {lead.adCampaign && (
-              <p className="text-muted-foreground">
-                Campaign: <span className="text-foreground">{lead.adCampaign.name ?? lead.adCampaign.id}</span>
-              </p>
-            )}
+            {/* Read-only: both the platform's form and the campaign are written
+                when the lead arrives, and the campaign links to that platform's
+                campaigns for anyone who may read the Ads module. */}
+            <LeadOriginLine lead={lead} />
             <p className="text-muted-foreground">Created: <span className="text-foreground">{asMoment(lead.createdAt)}</span></p>
             <p className="text-muted-foreground">Updated: <span className="text-foreground">{asMoment(lead.updatedAt)}</span></p>
           </div>

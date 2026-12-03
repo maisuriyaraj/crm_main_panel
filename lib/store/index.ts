@@ -18,6 +18,7 @@ import leadImportReducer from "./slices/leadImportSlice";
 import featuresReducer from "./slices/featuresSlice";
 import onboardingReducer from "./slices/onboardingSlice";
 import adIntegrationsReducer from "./slices/adIntegrationsSlice";
+import adLeadFormsReducer from "./slices/adLeadFormsSlice";
 import adInsightsReducer from "./slices/adInsightsSlice";
 import adCreativesReducer from "./slices/adCreativesSlice";
 import usageReducer from "./slices/usageSlice";
@@ -53,6 +54,7 @@ const appReducer = combineReducers({
   features: featuresReducer,
   onboarding: onboardingReducer,
   adIntegrations: adIntegrationsReducer,
+  adLeadForms: adLeadFormsReducer,
   adInsights: adInsightsReducer,
   adCreatives: adCreativesReducer,
   usage: usageReducer,

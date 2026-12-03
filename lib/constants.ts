@@ -56,6 +56,7 @@ export const pageRoutes = {
     adsManagerAudiences: "/ads-manager/audiences",
     adsManagerAbTesting: "/ads-manager/ab-testing",
     adsManagerAnalytics: "/ads-manager/analytics",
+    adsManagerLeadForms: "/ads-manager/lead-forms",
 }
 
 // One client's page. The id comes from the clients list or from a conversion.
@@ -242,4 +243,8 @@ export const apiRoutes = {
     // The ad platforms' published size, shape and length limits, so a file can
     // be pre-checked before it is uploaded. The API checks it again either way.
     adCreativeSpecs: "/app/integrations/ads/creatives/specs",
+    // The lead forms on each connected account, and which of a form's questions
+    // answers which lead field. One form's own paths hang off the provider's
+    // ("/{provider}/lead-forms/{formId}/mapping", ".../watch").
+    adLeadForms: "/app/integrations/ads",
 }

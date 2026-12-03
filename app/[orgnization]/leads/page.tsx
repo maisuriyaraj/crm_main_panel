@@ -112,6 +112,7 @@ import { ExportButton } from "@/components/shared/export-button";
 import { ServerList, type ServerListColumn } from "@/components/shared/server-list";
 import { SavedViewsBar } from "@/components/shared/saved-views-bar";
 import { Truncated } from "@/components/shared/field-help";
+import { LeadOriginBadge } from "@/components/leads/lead-origin";
 import { apiRoutes, billingClientRoute, buildOrgRoute, invoiceRoute } from "@/lib/constants";
 import { HeldLeadsNotice } from "@/components/usage/held-leads-notice";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -1153,7 +1154,21 @@ function LeadsWorkspace() {
           "—"
         ),
     },
-    { key: "source", header: "Source", help: help("source"), render: (row) => <Truncated value={row.sourceName} /> },
+    {
+      key: "source",
+      header: "Source",
+      help: help("source"),
+      // A lead that came in from an ad platform's own form is marked here rather
+      // than in a column of its own: the source is already where somebody looks
+      // to find out where a lead came from, and the badge says it came in by
+      // itself, with nobody having spoken to them.
+      render: (row) => (
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Truncated value={row.sourceName} />
+          <LeadOriginBadge lead={row} />
+        </span>
+      ),
+    },
     { key: "channel", header: "Channel", help: help("channel"), render: (row) => <Truncated value={row.channelName} /> },
     {
       key: "stage",
