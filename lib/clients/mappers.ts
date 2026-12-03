@@ -79,7 +79,17 @@ export const mapClientDetailFromApi = (raw: Row = {}): BillingClientDetail => {
 
   return {
     ...mapClientFromApi(raw),
-    invoices: Array.isArray(raw.invoices) ? raw.invoices : [],
+    invoices: (Array.isArray(raw.invoices) ? raw.invoices : []).map((invoice: Row) => ({
+      id: String(invoice.id),
+      number: invoice.number ?? null,
+      status: String(invoice.status ?? "draft"),
+      totalMinor: Number(invoice.total_minor ?? 0),
+      currency: invoice.currency ?? currency,
+      issueDate: invoice.issue_date ?? null,
+      dueDate: invoice.due_date ?? null,
+      amountPaidMinor: Number(invoice.amount_paid_minor ?? 0),
+      balanceMinor: Number(invoice.balance_minor ?? invoice.total_minor ?? 0),
+    })),
     payments: Array.isArray(raw.payments) ? raw.payments : [],
     outstandingBalance: minor(raw.outstanding_balance),
     totals: {
@@ -99,8 +109,10 @@ export const mapClientDetailFromApi = (raw: Row = {}): BillingClientDetail => {
       availableMinor: minor(credit.available_minor),
       exceeds: credit.exceeds === null || credit.exceeds === undefined ? null : credit.exceeds === true,
     },
-    // Only true once the invoice feature exists. Absent means not available.
+    // Read rather than assumed: the API decides what it can answer, and absent
+    // means not available.
     invoicesAvailable: raw.invoices_available === true,
+    paymentsAvailable: raw.payments_available === true,
     messages: Array.isArray(raw.messages) ? raw.messages.map(String) : [],
   };
 };

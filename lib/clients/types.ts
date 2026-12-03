@@ -4,10 +4,10 @@
 // These are the organization's own customers — not its CRM contacts, and not
 // the OrbitOps invoices it receives itself (that is `lib/store/slices/billingSlice`).
 //
-// Nothing invoices a client yet: the invoice screens do not exist, so a client's
-// invoices, payments and balance come back empty with `invoicesAvailable: false`.
-// The detail screen says so rather than showing an empty table, because an empty
-// table reads as "never invoiced", which nobody knows.
+// A client's invoices, outstanding balance and totals are real since the invoice
+// feature shipped. Its `payments` list is still empty — payments listed across a
+// client's invoices are a later feature — which `paymentsAvailable` says out
+// loud, because an empty list would otherwise read as "never paid".
 
 export type ClientStatus = "active" | "inactive";
 
@@ -26,6 +26,18 @@ export const PAYMENT_TERMS_SHORT: Record<ClientPaymentTerms, string> = {
   net_60: "Net 60",
   net_90: "Net 90",
   due_on_receipt: "On receipt",
+};
+
+// How many days each term is, for the invoice form's due date (BI-C3). The same
+// numbers the API holds, kept beside the terms themselves so a term and its days
+// cannot drift apart. The API also sends `paymentTermsDays` on a client, which is
+// what the form uses when it has a client loaded; this is for the case where only
+// the term name is to hand.
+export const PAYMENT_TERM_DAYS: Record<ClientPaymentTerms, number> = {
+  net_30: 30,
+  net_60: 60,
+  net_90: 90,
+  due_on_receipt: 0,
 };
 
 export interface ClientAddress {
@@ -94,15 +106,33 @@ export interface ClientTotals {
   paymentCount: number;
 }
 
+// One of this client's invoices, as the client detail lists them. The list is
+// capped by the API — a client page shows recent invoices, not a ledger — so the
+// totals beside it are not a sum of these rows.
+export interface ClientInvoiceSummary {
+  id: string;
+  number: string | null;
+  status: string;
+  totalMinor: number;
+  currency: string;
+  issueDate: string | null;
+  dueDate: string | null;
+  amountPaidMinor: number;
+  balanceMinor: number;
+}
+
 export interface BillingClientDetail extends BillingClient {
-  // Both stay empty until the invoice feature exists.
-  invoices: unknown[];
+  // Real since the invoice feature shipped.
+  invoices: ClientInvoiceSummary[];
+  // Still empty: listing a client's payments across its invoices is a later
+  // feature, which `paymentsAvailable` says rather than leaving an empty list to
+  // be read as "never paid".
   payments: unknown[];
   outstandingBalance: number | null;
   totals: ClientTotals;
   credit: ClientCredit;
-  // False while no invoice can be raised anywhere in the product.
   invoicesAvailable: boolean;
+  paymentsAvailable: boolean;
   // The API's own plain-words explanation, shown rather than reworded here so a
   // change to the wording ships from the API alone.
   messages: string[];

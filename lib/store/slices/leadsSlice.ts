@@ -2,6 +2,7 @@ import { Axios } from "@/lib/axios";
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { apiRoutes } from "@/lib/constants";
 import {
+  mapAssignmentRuleFromApi,
   mapCustomFieldFromApi,
   mapDuplicateResultFromApi,
   mapLeadActivityFromApi,
@@ -14,6 +15,7 @@ import {
 import { mapFilterFieldsFromApi, type FilterFieldCatalog } from "@/lib/leads/advanced-filter";
 import type {
   Lead,
+  LeadAssignmentRule,
   LeadActivity,
   LeadBoard,
   LeadBoardColumn,
@@ -73,6 +75,11 @@ interface LeadsState {
   customFields: LeadCustomFieldDefinition[];
   picklistsLoading: boolean;
   picklistsError: string | null;
+
+  // Who a new lead with no owner goes to, in the order the rules are tried.
+  assignmentRules: LeadAssignmentRule[];
+  assignmentRulesLoading: boolean;
+  assignmentRulesError: string | null;
 }
 
 const initialState: LeadsState = {
@@ -113,6 +120,10 @@ const initialState: LeadsState = {
   customFields: [],
   picklistsLoading: false,
   picklistsError: null,
+
+  assignmentRules: [],
+  assignmentRulesLoading: false,
+  assignmentRulesError: null,
 };
 
 // Leads CRUD
@@ -920,6 +931,99 @@ export const reqToCreateLeadChannel = channelThunks.create;
 export const reqToUpdateLeadChannel = channelThunks.update;
 export const reqToDeleteLeadChannel = channelThunks.remove;
 
+// Auto-assignment rules
+//
+// Who a new lead with no owner goes to. The rules are tried in list order, so
+// the screen sends the whole order back instead of editing numbers one by one.
+
+const ruleUrl = (id: string) => `${apiRoutes.leadAssignmentRules}/${encodeURIComponent(id)}`;
+
+export const reqToGetAssignmentRules = createAsyncThunk<any, any, { rejectValue: { message: string } }>(
+  "leads/reqToGetAssignmentRules",
+  async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leadAssignmentRules);
+
+      onSuccess?.(response.data);
+
+      return (response.data?.data ?? []).map(mapAssignmentRuleFromApi);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({ message: error?.response?.data?.message || "Failed to load assignment rules" });
+    }
+  }
+);
+
+export const reqToCreateAssignmentRule = createAsyncThunk<any, any, { rejectValue: { message: string } }>(
+  "leads/reqToCreateAssignmentRule",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.post(apiRoutes.leadAssignmentRules, data);
+
+      onSuccess?.(response.data);
+
+      return response.data;
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({ message: error?.response?.data?.message || "Failed to create assignment rule" });
+    }
+  }
+);
+
+export const reqToUpdateAssignmentRule = createAsyncThunk<any, any, { rejectValue: { message: string } }>(
+  "leads/reqToUpdateAssignmentRule",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const { id, ...rest } = data;
+      const response = await Axios.patch(ruleUrl(id), rest);
+
+      onSuccess?.(response.data);
+
+      return response.data;
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({ message: error?.response?.data?.message || "Failed to update assignment rule" });
+    }
+  }
+);
+
+export const reqToReorderAssignmentRules = createAsyncThunk<any, any, { rejectValue: { message: string } }>(
+  "leads/reqToReorderAssignmentRules",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.put(apiRoutes.leadAssignmentRulesOrder, data);
+
+      onSuccess?.(response.data);
+
+      return (response.data?.data ?? []).map(mapAssignmentRuleFromApi);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({ message: error?.response?.data?.message || "Failed to reorder assignment rules" });
+    }
+  }
+);
+
+export const reqToDeleteAssignmentRule = createAsyncThunk<any, any, { rejectValue: { message: string } }>(
+  "leads/reqToDeleteAssignmentRule",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.delete(ruleUrl(data.id));
+
+      onSuccess?.(response.data);
+
+      return { id: data.id, ...response.data };
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({ message: error?.response?.data?.message || "Failed to remove assignment rule" });
+    }
+  }
+);
+
 // Tenant-defined lead fields
 
 export const reqToGetLeadCustomFields = createAsyncThunk<
@@ -1272,6 +1376,38 @@ const leadsSlice = createSlice({
     ].forEach((thunk) => {
       builder.addCase(thunk.fulfilled, (state) => {
         state.picklistsLoading = false;
+      });
+    });
+
+    // The list and the reorder both answer the whole list in its new order, so
+    // the screen never has to sort or renumber anything itself.
+    [reqToGetAssignmentRules, reqToReorderAssignmentRules].forEach((thunk) => {
+      builder.addCase(thunk.fulfilled, (state, action) => {
+        state.assignmentRulesLoading = false;
+        state.assignmentRules = action.payload;
+      });
+    });
+
+    [
+      reqToGetAssignmentRules,
+      reqToReorderAssignmentRules,
+      reqToCreateAssignmentRule,
+      reqToUpdateAssignmentRule,
+      reqToDeleteAssignmentRule,
+    ].forEach((thunk) => {
+      builder.addCase(thunk.pending, (state) => {
+        state.assignmentRulesLoading = true;
+        state.assignmentRulesError = null;
+      });
+      builder.addCase(thunk.rejected, (state, action) => {
+        state.assignmentRulesLoading = false;
+        state.assignmentRulesError = action.payload?.message || "An error occurred";
+      });
+    });
+
+    [reqToCreateAssignmentRule, reqToUpdateAssignmentRule, reqToDeleteAssignmentRule].forEach((thunk) => {
+      builder.addCase(thunk.fulfilled, (state) => {
+        state.assignmentRulesLoading = false;
       });
     });
   },

@@ -35,6 +35,39 @@ export interface LeadPicklistEntry {
   sortOrder: number;
 }
 
+// Who a new lead with no owner goes to. A rule either names the source it
+// matches or matches every lead, and hands the lead to one person, a team, or
+// everyone, in turn or always to the same person.
+export type AssignmentTargetType = "user" | "team" | "all_members";
+export type AssignmentMode = "round_robin" | "fixed";
+
+export interface LeadAssignmentRule {
+  id: string;
+  name: string;
+  // Null means a catch-all: it matches a lead of any source.
+  sourceId: string | null;
+  source: { id: string; name: string; isActive: boolean } | null;
+  targetType: AssignmentTargetType;
+  targetUserId: string | null;
+  targetUser: { id: string; fullName: string; email: string; status: string } | null;
+  targetTeamId: string | null;
+  targetTeam: { id: string; name: string; memberCount: number } | null;
+  mode: AssignmentMode;
+  priority: number;
+  isActive: boolean;
+}
+
+export const ASSIGNMENT_TARGET_LABEL: Record<AssignmentTargetType, string> = {
+  user: "One person",
+  team: "A team",
+  all_members: "Everyone who can see leads",
+};
+
+export const ASSIGNMENT_MODE_LABEL: Record<AssignmentMode, string> = {
+  round_robin: "In turn (round-robin)",
+  fixed: "Always the same person",
+};
+
 export type LeadCustomFieldType = "text" | "number" | "date" | "picklist" | "checkbox";
 
 export const CUSTOM_FIELD_TYPE_LABEL: Record<LeadCustomFieldType, string> = {
@@ -131,6 +164,58 @@ export const OUTCOME_LABEL: Record<"won" | "lost", string> = {
   lost: "Closed-Lost",
 };
 
+// What a lead has been invoiced, reached through the client it was converted
+// into. The API sends this only when Billing is on for the organization and the
+// lead really was converted, so its absence means "there is nothing to show",
+// never "none yet".
+//
+// `invoicesAvailable` has been true since the invoice feature shipped; it is
+// still read rather than assumed, because the API decides and an empty list must
+// never be read as "this client has never been invoiced".
+export interface LeadBillingInvoice {
+  id: string;
+  number?: string;
+  status?: string;
+  totalMinor?: number;
+  currency?: string;
+  issueDate?: string;
+  dueDate?: string;
+  amountPaidMinor?: number;
+  balanceMinor?: number;
+}
+
+export interface LeadBillingLink {
+  client: {
+    id: string;
+    companyName: string;
+    status?: string;
+    paymentTerms?: string;
+  };
+  invoices: LeadBillingInvoice[];
+  // What the client has been billed in total, which is more than the capped list
+  // above shows.
+  totals?: {
+    invoiceCount: number;
+    outstandingMinor?: number;
+    currency?: string;
+  };
+  invoicesAvailable: boolean;
+  // False: listing a client's payments across its invoices is a later feature.
+  paymentsAvailable?: boolean;
+  messages: string[];
+}
+
+// One field saved on its own from the lead detail. The keys are the API's, so
+// the patch goes straight to it with nothing to translate; `null` clears a
+// field, which is different from leaving it out.
+export interface LeadInlinePatch {
+  priority?: LeadPriority;
+  temperature?: LeadTemperature;
+  value?: number | null;
+  probability?: number | null;
+  tags?: string[];
+}
+
 export interface Lead {
   id: string;
   // A lead needs any one of a name, an email or a mobile, so this can be empty.
@@ -178,6 +263,9 @@ export interface Lead {
   // Set once this lead has been converted into a contact. Undefined means it has
   // not been; a lead can only be converted once.
   convertedContactId?: string;
+  // Only the single-lead read carries this, and only for a converted lead in an
+  // organization that has Billing.
+  billing?: LeadBillingLink;
   createdAt: string;
   updatedAt: string;
   // Only on the Deleted leads view: until when this lead can be brought back.

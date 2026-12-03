@@ -55,6 +55,7 @@ import {
   type LeadActivityType,
   type LeadCallStatus,
   type LeadLifecycle,
+  type LeadInlinePatch,
   type LeadStage,
 } from "@/lib/leads/types";
 import { readLastPipeline, writeLastPipeline } from "@/lib/leads/last-pipeline";
@@ -111,7 +112,7 @@ import { ExportButton } from "@/components/shared/export-button";
 import { ServerList, type ServerListColumn } from "@/components/shared/server-list";
 import { SavedViewsBar } from "@/components/shared/saved-views-bar";
 import { Truncated } from "@/components/shared/field-help";
-import { apiRoutes, billingClientRoute, buildOrgRoute } from "@/lib/constants";
+import { apiRoutes, billingClientRoute, buildOrgRoute, invoiceRoute } from "@/lib/constants";
 import { HeldLeadsNotice } from "@/components/usage/held-leads-notice";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useUsage } from "@/hooks/useUsage";
@@ -131,9 +132,7 @@ const PRIORITY_VARIANT: Record<Lead["priority"], "default" | "secondary" | "outl
 
 // The API filters, sorts and pages, and only ever returns leads inside the
 // member's record scope. The list asks for one page of the size the member
-// chose. The board and analytics need several stages at once, so they ask for
-// the largest page the shared contract allows and say so when there are more.
-const BOARD_PAGE_SIZE = 100;
+// chose.
 const SEARCH_DEBOUNCE_MS = 350;
 
 const ALL = "all";
@@ -259,6 +258,9 @@ function LeadsWorkspace() {
   // The lead whose stage or owner is being saved from a table row, so the cell
   // can show it is busy without the whole list going into a loading state.
   const [savingInlineId, setSavingInlineId] = useState<string | null>(null);
+// Which single field of the open lead is being saved, so only that control
+  // shows a spinner.
+  const [inlineSavingField, setInlineSavingField] = useState<string | null>(null);
   // Which board column is loading its next page of cards.
   const [loadingColumnId, setLoadingColumnId] = useState<string | null>(null);
   // The column a quick-add was started from, so the new lead lands there.
@@ -375,12 +377,8 @@ function LeadsWorkspace() {
   };
 
   // The board asks the API to group the same list by stage, so it needs no page
-  // of its own: each column pages independently. Analytics still counts what one
-  // page holds, so it reads the largest page the contract allows.
-  const query = useMemo(
-    () => (view === "analytics" ? { ...list.filters, page: 1, per_page: BOARD_PAGE_SIZE } : list.query),
-    [view, list.query, list.filters],
-  );
+  // of its own: each column pages independently.
+  const query = useMemo(() => list.query, [list.query]);
 
   // The board's query is the table's, minus the page: the filters, the search,
   // the sort and the page size are shared, so switching view cannot change which
@@ -398,6 +396,9 @@ function LeadsWorkspace() {
   // is left alone while it is open rather than refetched for nothing.
   const refreshLeads = useCallback(() => {
     if (view === "deleted") return;
+    // Analytics reads its own figures from the API and no longer counts rows in the
+    // browser, so it needs no page of leads fetched behind it.
+    if (view === "analytics") return;
     if (!activePipelineId && !pipelinesError) return;
     if (view === "kanban") {
       dispatch(reqToGetLeadBoard({ data: boardQuery }));
@@ -835,6 +836,22 @@ function LeadsWorkspace() {
 
   const handleMoveLead = (leadId: string, newStatusId: string) => moveLeadToStage(leadId, newStatusId);
 
+  // Reading the open lead again on its own. Only that answer carries the values
+  // of the organization's own fields, its follow-ups and its billing link, so
+  // anything that changes one of those re-reads it rather than patching a copy
+  // kept here. Its activity is read again with it, because a stage change, an
+  // owner change and a follow-up all add to the timeline.
+  const refreshDetailLead = useCallback(() => {
+    if (!detailLeadId) return;
+    dispatch(
+      reqToGetLead({
+        data: { id: detailLeadId },
+        onSuccess: (response: any) => setDetailFullLead(mapLeadFromApi(response?.data)),
+      }),
+    );
+    dispatch(reqToGetLeadActivities({ data: { id: detailLeadId, limit: 100 } }));
+  }, [detailLeadId, dispatch]);
+
   // LD-V1's inline edit. The row has already changed on screen; what comes back
   // replaces it, so a value the server trimmed or refused is put right rather
   // than left as the screen guessed it. A refusal reloads the page of rows, so
@@ -847,14 +864,20 @@ function LeadsWorkspace() {
         data: { id: lead.id, ...patch },
         onSuccess: () => {
           setSavingInlineId(null);
+          setInlineSavingField(null);
           // A stage change can move the lead out of the filters or into a closed
           // lifecycle, and the board's column counts change with it, so the view
           // is read again.
           if (patch.status_id) refreshLeads();
+          // The sheet may be open on this lead, and its own read is what
+          // carries the timeline entry the change just wrote.
+          refreshDetailLead();
         },
         onFailure: (error: unknown) => {
           setSavingInlineId(null);
+          setInlineSavingField(null);
           refreshLeads();
+          refreshDetailLead();
           failed(fallback)(error);
         },
       }),
@@ -875,6 +898,44 @@ function LeadsWorkspace() {
 
   const handleInlineOwnerChange = (lead: Lead, ownerId: string) =>
     quickEdit(lead, { assigned_to: ownerId }, "Couldn't change the owner. Please try again.");
+
+  // The detail sheet's inline edit. The stage and the owner reuse the table's
+  // own handlers, so a stage that asks for a reason still routes to the dialog
+  // that can take one; these two only add the re-read of the open lead.
+  const handleDetailStageChange = (lead: Lead, statusId: string) => {
+    setInlineSavingField("status_id");
+    handleInlineStageChange(lead, statusId);
+  };
+
+  const handleDetailOwnerChange = (lead: Lead, ownerId: string) => {
+    setInlineSavingField("assigned_to");
+    handleInlineOwnerChange(lead, ownerId);
+  };
+
+  // One field of the open lead, saved on its own. The API's update takes any
+  // subset of the fields, so there is nothing special to call: what comes back
+  // is read again, so a value the server trimmed or refused is put right rather
+  // than left as the screen guessed it.
+  const handleDetailFieldSave = (lead: Lead, patch: LeadInlinePatch, label: string) => {
+    const field = Object.keys(patch)[0] ?? label;
+    setInlineSavingField(field);
+    dispatch(
+      reqToUpdateLead({
+        data: { id: lead.id, ...patch },
+        onSuccess: () => {
+          setInlineSavingField(null);
+          refreshDetailLead();
+          // The row in the list behind the sheet shows some of these too.
+          refreshLeads();
+        },
+        onFailure: (error: unknown) => {
+          setInlineSavingField(null);
+          refreshDetailLead();
+          failed(`Couldn't change the ${label}. Please try again.`)(error);
+        },
+      }),
+    );
+  };
 
   // One board column asked for its next page of cards. Only that column's query
   // names a stage, so only that column changes.
@@ -1707,18 +1768,11 @@ function LeadsWorkspace() {
         />
       )}
 
+      {/* The figures come from the API now, counted over every matching lead and over
+          the member's own record scope, so the warning that used to sit here — "based
+          on the first 1000 leads" — is gone with the browser-side counting. */}
       {view === "analytics" && (
-        <div className="space-y-2">
-          {total > BOARD_PAGE_SIZE && (
-            <Alert>
-              <AlertTitle>Based on the first {BOARD_PAGE_SIZE} of {total.toLocaleString("en-IN")} leads</AlertTitle>
-              <AlertDescription>
-                These figures count the leads loaded on this page only. Server-side lead analytics are still to come.
-              </AlertDescription>
-            </Alert>
-          )}
-          <LeadAnalytics leads={leads} statuses={statuses} />
-        </div>
+        <LeadAnalytics pipelineId={activePipelineId} onOpenLead={(leadId) => setDetailLeadId(leadId)} />
       )}
 
       <LeadDetailSheet
@@ -1746,6 +1800,17 @@ function LeadsWorkspace() {
         onConvertToClient={canConvertToClient ? handleConvertLeadToClient : undefined}
         convertingToClient={convertingClientLeadId === detailLeadId && convertingClientLeadId !== null}
         attachments={storageOn ? { canUpload: canUpdate, canDelete: canUpdate } : undefined}
+        onInlineStageChange={canUpdate ? handleDetailStageChange : undefined}
+        onInlineOwnerChange={canUpdate ? handleDetailOwnerChange : undefined}
+        onInlineFieldSave={canUpdate ? handleDetailFieldSave : undefined}
+        inlineSavingField={inlineSavingField}
+        followups={{ canManage: canUpdate, onChanged: refreshDetailLead }}
+        clientHref={(clientId) => buildOrgRoute(orgSlug, billingClientRoute(clientId))}
+        // Only linked for somebody who may read invoices; without the key the
+        // numbers show as plain text rather than linking to a "no access" page.
+        invoiceHref={
+          can("invoices.view") ? (invoiceId) => buildOrgRoute(orgSlug, invoiceRoute(invoiceId)) : undefined
+        }
       />
 
       {/* LD-F3's builder. Its field list, operators and choice-list options all

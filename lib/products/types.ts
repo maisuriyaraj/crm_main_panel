@@ -83,7 +83,8 @@ export interface ProductInvoiceLineDefaults {
 
 export interface BillingProductDetail extends BillingProduct {
   invoiceLineDefaults: ProductInvoiceLineDefaults | null;
-  // False while no invoice can be raised anywhere in the product.
+  // True since invoicing shipped; read rather than assumed, because the API is
+  // the one that knows what it can answer.
   invoicesAvailable: boolean;
   // The API's own plain-words explanation, shown rather than reworded here so a
   // change to the wording ships from the API alone.

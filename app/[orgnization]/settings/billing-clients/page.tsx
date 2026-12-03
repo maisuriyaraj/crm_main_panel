@@ -66,8 +66,8 @@ import {
 // The clients this organization invoices (SRS 7.7, BI-CL1).
 //
 // Not the OrbitOps invoices the organization receives (that is /settings/billing)
-// and not its CRM contacts. Nothing can be invoiced yet, which the page says once
-// rather than on every row.
+// and not its CRM contacts. The banner that used to say invoicing was still
+// being built is gone: invoices exist, and each client's page lists their own.
 //
 // Clients are not on the shared list contract — they have no owner, so no record
 // scope — so there is no column chooser and no saved views here. The API still
@@ -341,15 +341,6 @@ function ClientsWorkspace() {
           </Button>
         )}
       </div>
-
-      {/* Said once here rather than on every row. */}
-      <Alert>
-        <AlertTitle>Invoicing isn&apos;t available yet</AlertTitle>
-        <AlertDescription>
-          You can keep your client list, their tax details and their terms here now. Creating and sending an invoice is
-          still being built, so a client has no invoices or balance yet.
-        </AlertDescription>
-      </Alert>
 
       {!canManage && (
         <Alert>

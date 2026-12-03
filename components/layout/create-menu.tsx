@@ -19,6 +19,8 @@ import {
 // Quick create. Each entry needs its module's `.create` key, so a member who may
 // only read sees no button at all rather than one that fails on submit. Links
 // carry `?new=1`; the module page opens its own create dialog and drops the param.
+// An entry with no param links straight to a page that *is* the create form, so
+// no query string is added that nothing would read.
 export function CreateMenu() {
   const router = useRouter();
   const params = useParams<{ orgnization: string }>();
@@ -42,7 +44,10 @@ export function CreateMenu() {
         {actions.map((action) => (
           <DropdownMenuItem
             key={action.label}
-            onSelect={() => router.push(`${buildOrgRoute(orgSlug, action.href)}?${action.param}=1`)}
+            onSelect={() => {
+              const href = buildOrgRoute(orgSlug, action.href);
+              router.push(action.param ? `${href}?${action.param}=1` : href);
+            }}
           >
             <action.icon className="size-4" aria-hidden />
             {action.label}

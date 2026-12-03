@@ -34,8 +34,8 @@ interface BillingProductsState {
   hasAnyWithoutFilters: boolean;
   // The organization's business currency, which every price here is in.
   currency: string;
-  // The API's own "invoicing isn't available yet" line, so the wording ships
-  // from the server rather than being repeated here.
+  // Anything the API wants said about this catalogue, shown in its own words so
+  // the wording ships from the server rather than being repeated here.
   messages: string[];
   invoicesAvailable: boolean;
   isLoading: boolean;

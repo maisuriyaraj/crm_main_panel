@@ -376,9 +376,9 @@ function ProductsWorkspace() {
       <Alert>
         <AlertTitle>This is your price list for invoices</AlertTitle>
         <AlertDescription>
-          {messages[0] ?? "Invoicing is not available yet."} Build the list up now and each item will fill in an
-          invoice line in one click — its name, price, unit, tax and HSN/SAC code — once creating invoices is ready.
-          An invoice keeps its own copy of what was sold, so changing an item here never changes an invoice already sent.
+          {messages.length > 0 ? `${messages[0]} ` : ""}Picking an item on an invoice fills the line in one click — its
+          name, price, unit, tax and HSN/SAC code. An invoice keeps its own copy of what was sold, so changing an item
+          here never changes an invoice already sent.
         </AlertDescription>
       </Alert>
 

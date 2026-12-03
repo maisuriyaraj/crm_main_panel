@@ -14,6 +14,10 @@ const badgeVariants = cva(
         destructive:
           "border-transparent bg-destructive text-destructive-foreground shadow hover:bg-destructive/80",
         outline: "text-foreground",
+        // For a state that needs attention but is not a failure — an invoice
+        // waiting for approval, say. The same warning token the alert uses, so
+        // the two read as one thing.
+        warning: "border-warning/60 bg-warning/15 text-foreground",
       },
     },
     defaultVariants: {

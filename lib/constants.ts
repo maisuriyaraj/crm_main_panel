@@ -32,6 +32,12 @@ export const pageRoutes = {
     // The catalogue an invoice line will be filled in from. Beside the clients
     // and the invoice settings, in the same Billing area.
     billingProducts: "/settings/billing-products",
+    // The invoices this organization SENDS its own clients, and the queue of the
+    // ones waiting for approval. Named apart from `settingsBilling`, which is the
+    // invoices OrbitOps sends this organization — two different documents.
+    invoices: "/settings/billing-invoices",
+    invoiceNew: "/settings/billing-invoices/new",
+    invoiceApprovals: "/settings/billing-invoices/approvals",
     settingsCompany: "/settings/company",
     settingsNotifications: "/settings/notifications",
     settingsTeamRoles: "/settings/team/roles",
@@ -54,6 +60,11 @@ export const pageRoutes = {
 
 // One client's page. The id comes from the clients list or from a conversion.
 export const billingClientRoute = (clientId: string) => `${pageRoutes.billingClients}/${clientId}`;
+
+// One invoice, and the form that edits it. A draft is edited freely; a sent
+// invoice opens the same form, which says that saving records a revision.
+export const invoiceRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}`;
+export const invoiceEditRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}/edit`;
 
 // Joins an org id/slug with a pageRoutes value. `route` already carries its
 // own leading slash, so this must not add a second one between the two.
@@ -104,6 +115,9 @@ export const apiRoutes = {
     // The board, grouped by stage, and the advanced filter builder: its field
     // catalog and the POST that takes a condition tree too long for a URL.
     leadsKanban: "/leads/kanban",
+    // LD-R1's six widgets, in one answer, counted on the server over the
+    // member's own record scope.
+    leadAnalytics: "/leads/analytics",
     leadsFilterFields: "/leads/filter-fields",
     leadsSearchAdvanced: "/leads/search-advanced",
     // The two tenant-owned lead picklists and the fields a tenant adds to its
@@ -112,6 +126,10 @@ export const apiRoutes = {
     leadSources: "/leads/sources",
     leadChannels: "/leads/channels",
     leadCustomFields: "/leads/custom-fields",
+    // Who a new lead with no owner goes to. Same permission as the pipeline.
+    leadAssignmentRules: "/leads/assignment-rules",
+    // The whole list of rule ids, in the order they should be tried.
+    leadAssignmentRulesOrder: "/leads/assignment-rules/order",
     // Asks whether this email or mobile is already on a lead, before the Add
     // Lead form submits.
     leadDuplicateCheck: "/leads/check-duplicates",
@@ -158,6 +176,14 @@ export const apiRoutes = {
     // trailing id, and "/{id}/status" is the only way an item leaves the list:
     // there is no delete, so an invoice keeps reading correctly forever.
     billingProducts: "/app/billing/products",
+    // The invoices the organization SENDS its own clients (SRS 7.3). One invoice
+    // takes a trailing id, then "/submit", "/approve", "/void", "/payments",
+    // "/number", "/pdf" or "/attachments".
+    //
+    // Note the path: `billing-invoices`, not `billing/invoices`. That one is
+    // already taken by `billingInvoices` above, which is the invoices OrbitOps
+    // sends this organization — a different document, so it cannot share a path.
+    invoices: "/app/billing-invoices",
     notifications: "/app/notifications",
     notificationsReadAll: "/app/notifications/read-all",
     // Each member's own choice of which notices they get.

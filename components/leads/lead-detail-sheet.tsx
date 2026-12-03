@@ -2,7 +2,23 @@
 
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Building, Loader2, Pencil, Trash2, UserCheck } from "lucide-react";
+import {
+  ArrowRightLeft,
+  Building,
+  CalendarClock,
+  FileText,
+  Loader2,
+  Mail,
+  MessageSquare,
+  Monitor,
+  Pencil,
+  Phone,
+  Receipt,
+  StickyNote,
+  Trash2,
+  UserCheck,
+  Users,
+} from "lucide-react";
 
 import {
   CALL_STATUS_LABEL,
@@ -17,10 +33,18 @@ import {
   type LeadActivityType,
   type LeadCallStatus,
   type LeadCustomFieldDefinition,
+  type LeadInlinePatch,
   type LeadNote,
   type LeadOwner,
+  type LeadPriority,
   type LeadStage,
+  type LeadTemperature,
 } from "@/lib/leads/types";
+import { TIMELINE_KIND_LABEL, buildTimeline, type TimelineKind } from "@/lib/leads/timeline";
+// The invoice badge and the money formatter are the invoice feature's own, so a
+// status and an amount read the same here as they do on the invoice screens.
+import { formatMinor, type InvoiceStatus } from "@/lib/invoices/types";
+import { InvoiceStatusBadge } from "@/components/billing/invoice-status-badge";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +67,10 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Truncated } from "@/components/shared/field-help";
 import { LeadAttachments } from "@/components/leads/lead-attachments";
+import { LeadFollowups } from "@/components/leads/lead-followups";
+import { InlinePicker } from "@/components/leads/inline-picker";
+import { InlineText } from "@/components/leads/inline-text";
+import { TagInput } from "@/components/leads/tag-input";
 
 const ACTIVITY_TYPES: LeadActivityType[] = ["call", "email", "meeting", "note", "whatsapp", "sms", "demo"];
 
@@ -50,10 +78,31 @@ const ACTIVITY_TYPES: LeadActivityType[] = ["call", "email", "meeting", "note", 
 // is what a lead reads before anyone has called it, not something to record.
 const CALL_OUTCOMES: Exclude<LeadCallStatus, "none">[] = ["answered", "not_answered", "follow_up"];
 
+const PRIORITIES: LeadPriority[] = ["low", "medium", "high", "urgent"];
+const TEMPERATURES: LeadTemperature[] = ["cold", "warm", "hot"];
+
 const DATE_TIME = { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" } as const;
 
 const asDate = (value?: string) => (value ? new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : null);
 const asMoment = (value?: string) => (value ? new Date(value).toLocaleString("en-IN", DATE_TIME) : null);
+
+const titleCase = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
+// A different icon per kind of timeline entry, so the feed can be skimmed
+// without reading every line.
+const TIMELINE_ICON: Record<TimelineKind, typeof Phone> = {
+  stage: ArrowRightLeft,
+  owner: Users,
+  task: CalendarClock,
+  call: Phone,
+  email: Mail,
+  meeting: Users,
+  whatsapp: MessageSquare,
+  sms: MessageSquare,
+  demo: Monitor,
+  note: StickyNote,
+  invoice: Receipt,
+};
 
 // One lead's value for a tenant-defined field, read as the kind of thing that
 // field holds, so a yes/no reads "Yes" and not "true".
@@ -95,6 +144,27 @@ interface LeadDetailSheetProps {
   convertingToClient?: boolean;
   // Absent when the storage feature is off for the organization: the tab is hidden.
   attachments?: { canUpload: boolean; canDelete: boolean };
+
+  // Editing one field in place. The stage and the owner go through their own
+  // handlers, because the caller routes a stage that asks for a reason to the
+  // dialog that can take one, and both have their own messages when they fail.
+  // Absent means read-only, and then every field draws as plain text.
+  onInlineStageChange?: (lead: Lead, statusId: string) => void;
+  onInlineOwnerChange?: (lead: Lead, ownerId: string) => void;
+  onInlineFieldSave?: (lead: Lead, patch: LeadInlinePatch, label: string) => void;
+  // Which field is being saved, so only that one shows a spinner.
+  inlineSavingField?: string | null;
+
+  // The lead's follow-up tasks. Absent when the member may only read them, in
+  // which case the tab still shows but offers nothing to change.
+  followups?: { canManage: boolean; onChanged?: () => void };
+  // A link to the client this lead became. The route needs the organization in
+  // it, which only the page knows.
+  clientHref?: (clientId: string) => string;
+  // The same, for one of that client's invoices. Absent when the member may not
+  // read invoices, and then the numbers show as plain text rather than as links
+  // to a page they would be turned away from.
+  invoiceHref?: (invoiceId: string) => string;
 }
 
 export function LeadDetailSheet({
@@ -115,6 +185,13 @@ export function LeadDetailSheet({
   onConvertToClient,
   convertingToClient = false,
   attachments,
+  onInlineStageChange,
+  onInlineOwnerChange,
+  onInlineFieldSave,
+  inlineSavingField = null,
+  followups,
+  clientHref,
+  invoiceHref,
 }: LeadDetailSheetProps) {
   const [activityType, setActivityType] = useState<LeadActivityType>("call");
   const [activitySubject, setActivitySubject] = useState("");
@@ -126,6 +203,9 @@ export function LeadDetailSheet({
   const [draftNote, setDraftNote] = useState("");
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingNoteText, setEditingNoteText] = useState("");
+
+  const [editingTags, setEditingTags] = useState(false);
+  const [draftTags, setDraftTags] = useState<string[]>([]);
 
   if (!lead) return null;
 
@@ -152,16 +232,39 @@ export function LeadDetailSheet({
     setDraftNote("");
   };
 
-  const sortedActivities = [...activities].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
+  // The one feed LD-D1 asks for: stage changes, owner changes, calls, notes,
+  // follow-ups and invoices together, newest first.
+  const timeline = buildTimeline({ activities, notes, lead });
   const sortedNotes = [...notes].sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
 
+  const canEditFields = !!onInlineFieldSave;
+  const saveField = (patch: LeadInlinePatch, label: string) => onInlineFieldSave?.(lead, patch, label);
+
+  // An empty box clears the field rather than saving a 0 — those are different
+  // things for an expected value — and anything that is not a number is dropped,
+  // so the field keeps what it had.
+  const saveNumber = (raw: string, key: "value" | "probability", label: string) => {
+    let next: number | null;
+    if (raw === "") {
+      next = null;
+    } else {
+      const parsed = Number(raw);
+      if (Number.isNaN(parsed)) return;
+      next = parsed;
+    }
+    saveField(key === "value" ? { value: next } : { probability: next }, label);
+  };
+
+  const billing = lead.billing;
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+      {/* Still a slide-over, not a page: the lead stays in front of the list it
+          was opened from, so a member working a queue keeps their place. It is
+          a little wider than before to hold four tabs. */}
+      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
           {/* A lead needs only one of a name, an email or a mobile, so some
               have no name at all. Saying so beats showing an email as a name. */}
@@ -173,11 +276,33 @@ export function LeadDetailSheet({
 
         <div className="space-y-4 px-4 pb-4">
           <div className="flex flex-wrap items-center gap-2">
-            {stage && (
-              <Badge variant="outline" style={{ borderColor: stage.color, color: stage.color }}>
-                {stage.name}
-              </Badge>
-            )}
+            {/* Stage and owner are edited in place, the same way the table's
+                rows are and through the same route. A stage that asks for a
+                reason is routed to the dialog that can take one. */}
+            <InlinePicker
+              label="stage"
+              value={lead.statusId}
+              disabled={!onInlineStageChange}
+              saving={inlineSavingField === "status_id"}
+              placeholder="No stage"
+              searchPlaceholder="Search stages…"
+              emptyText="No stages on this pipeline"
+              options={statuses.map((candidate) => ({
+                value: candidate.id,
+                label: candidate.name,
+                color: candidate.color,
+              }))}
+              onSelect={(statusId) => onInlineStageChange?.(lead, statusId)}
+            >
+              {stage ? (
+                <Badge variant="outline" style={{ borderColor: stage.color, color: stage.color }}>
+                  {stage.name}
+                </Badge>
+              ) : (
+                <Badge variant="outline">No stage</Badge>
+              )}
+            </InlinePicker>
+
             {/* A won or lost stage closes the lead. It is a label, not a lock:
                 the lead can still be edited and moved back out. */}
             {outcome && (
@@ -190,9 +315,46 @@ export function LeadDetailSheet({
                 {LIFECYCLE_LABEL[lead.lifecycle]}
               </Badge>
             )}
-            <Badge variant="secondary" className="capitalize">{lead.priority}</Badge>
-            <Badge variant="secondary" className="capitalize">{lead.temperature}</Badge>
-            {lead.assignedTo && <Badge variant="outline">{resolveOwnerName(owners, lead.assignedTo)}</Badge>}
+
+            <InlinePicker
+              label="priority"
+              value={lead.priority}
+              disabled={!canEditFields}
+              saving={inlineSavingField === "priority"}
+              searchPlaceholder="Search…"
+              options={PRIORITIES.map((value) => ({ value, label: titleCase(value) }))}
+              onSelect={(value) => saveField({ priority: value as LeadPriority }, "priority")}
+            >
+              <Badge variant="secondary" className="capitalize">{lead.priority}</Badge>
+            </InlinePicker>
+
+            <InlinePicker
+              label="temperature"
+              value={lead.temperature}
+              disabled={!canEditFields}
+              saving={inlineSavingField === "temperature"}
+              searchPlaceholder="Search…"
+              options={TEMPERATURES.map((value) => ({ value, label: titleCase(value) }))}
+              onSelect={(value) => saveField({ temperature: value as LeadTemperature }, "temperature")}
+            >
+              <Badge variant="secondary" className="capitalize">{lead.temperature}</Badge>
+            </InlinePicker>
+
+            <InlinePicker
+              label="owner"
+              value={lead.assignedTo}
+              disabled={!onInlineOwnerChange}
+              saving={inlineSavingField === "assigned_to"}
+              placeholder="Unassigned"
+              searchPlaceholder="Search members…"
+              emptyText="No members to choose"
+              options={owners.map((owner) => ({ value: owner.id, label: owner.fullName }))}
+              onSelect={(ownerId) => onInlineOwnerChange?.(lead, ownerId)}
+            >
+              <Badge variant="outline">
+                {lead.assignedTo ? resolveOwnerName(owners, lead.assignedTo) : "Unassigned"}
+              </Badge>
+            </InlinePicker>
           </div>
 
           <div className="grid grid-cols-2 gap-2 text-sm">
@@ -209,17 +371,44 @@ export function LeadDetailSheet({
             )}
             {lead.sourceName && <p className="text-muted-foreground">Source: <span className="text-foreground">{lead.sourceName}</span></p>}
             {lead.channelName && <p className="text-muted-foreground">Channel: <span className="text-foreground">{lead.channelName}</span></p>}
-            {typeof lead.value === "number" && (
-              <p className="text-muted-foreground">Value: <span className="text-foreground">₹{lead.value.toLocaleString("en-IN")}</span></p>
-            )}
-            {typeof lead.probability === "number" && (
-              <p className="text-muted-foreground">Probability: <span className="text-foreground">{lead.probability}%</span></p>
-            )}
+
+            <p className="flex items-center gap-1 text-muted-foreground">
+              Value:
+              <InlineText
+                label="value"
+                type="number"
+                value={lead.value ?? ""}
+                disabled={!canEditFields}
+                saving={inlineSavingField === "value"}
+                onSave={(raw) => saveNumber(raw, "value", "value")}
+              >
+                <span className="text-foreground">
+                  {typeof lead.value === "number" ? `₹${lead.value.toLocaleString("en-IN")}` : "—"}
+                </span>
+              </InlineText>
+            </p>
+
+            <p className="flex items-center gap-1 text-muted-foreground">
+              Probability:
+              <InlineText
+                label="probability"
+                type="number"
+                value={lead.probability ?? ""}
+                disabled={!canEditFields}
+                saving={inlineSavingField === "probability"}
+                onSave={(raw) => saveNumber(raw, "probability", "probability")}
+              >
+                <span className="text-foreground">
+                  {typeof lead.probability === "number" ? `${lead.probability}%` : "—"}
+                </span>
+              </InlineText>
+            </p>
+
             {lead.expectedCloseDate && (
               <p className="text-muted-foreground">Expected close: <span className="text-foreground">{asDate(lead.expectedCloseDate)}</span></p>
             )}
-            {/* Nothing reminds anyone of this yet: the Calendar view and
-                follow-up reminders are a separate feature still to come. */}
+            {/* This is the earliest follow-up still to be done, kept in step by
+                the Follow-ups tab, which is also what the reminder watches. */}
             {lead.nextFollowupAt && (
               <p className="text-muted-foreground">Next follow-up: <span className="text-foreground">{asMoment(lead.nextFollowupAt)}</span></p>
             )}
@@ -264,11 +453,125 @@ export function LeadDetailSheet({
 
           {lead.description && <p className="text-sm text-muted-foreground">{lead.description}</p>}
 
-          {lead.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1">
+          {/* Tags are edited as a set, not one at a time: the API replaces the
+              whole list, so a half-finished edit would drop the rest. */}
+          {editingTags ? (
+            <div className="space-y-2">
+              <TagInput value={draftTags} onChange={setDraftTags} />
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setEditingTags(false);
+                    saveField({ tags: draftTags }, "tags");
+                  }}
+                >
+                  Save tags
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setEditingTags(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1">
               {lead.tags.map((tag) => (
                 <Badge key={tag} variant="outline" className="text-xs">{tag}</Badge>
               ))}
+              {lead.tags.length === 0 && <span className="text-sm text-muted-foreground">No tags</span>}
+              {canEditFields && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-6 w-6"
+                  aria-label="Change tags"
+                  onClick={() => {
+                    setDraftTags(lead.tags);
+                    setEditingTags(true);
+                  }}
+                >
+                  {inlineSavingField === "tags" ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Pencil className="h-3 w-3" />
+                  )}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {/* LD-D1's linked invoices. Shown only when this lead became a client
+              and the organization has Billing; otherwise there is no section at
+              all, rather than an empty heading. */}
+          {billing && (
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">Invoices</p>
+                {clientHref ? (
+                  <a
+                    href={clientHref(billing.client.id)}
+                    className="text-sm text-primary hover:underline"
+                  >
+                    {billing.client.companyName || "View client"}
+                  </a>
+                ) : (
+                  <span className="text-sm text-muted-foreground">{billing.client.companyName}</span>
+                )}
+              </div>
+
+              {billing.invoicesAvailable ? (
+                billing.invoices.length > 0 ? (
+                  <>
+                    <ul className="space-y-1">
+                      {billing.invoices.map((invoice) => (
+                        <li key={invoice.id} className="flex items-center justify-between gap-2 text-sm">
+                          <span className="flex min-w-0 items-center gap-1">
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            {/* An unnumbered draft reads as a draft, not as a
+                                database id nobody recognises. */}
+                            {invoiceHref ? (
+                              <a href={invoiceHref(invoice.id)} className="truncate text-primary hover:underline">
+                                {invoice.number ?? "Draft invoice"}
+                              </a>
+                            ) : (
+                              <span className="truncate">{invoice.number ?? "Draft invoice"}</span>
+                            )}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-2">
+                            {invoice.status && (
+                              <InvoiceStatusBadge status={invoice.status as InvoiceStatus} />
+                            )}
+                            {typeof invoice.totalMinor === "number" && (
+                              <span className="tabular-nums text-foreground">
+                                {formatMinor(invoice.totalMinor, invoice.currency || "INR")}
+                              </span>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {/* What is still owed, over all of this client's invoices —
+                        the list above is capped, so the figure is not a sum of it. */}
+                    {typeof billing.totals?.outstandingMinor === "number" && (
+                      <p className="text-sm text-muted-foreground">
+                        {billing.totals.outstandingMinor > 0
+                          ? `${formatMinor(billing.totals.outstandingMinor, billing.totals.currency || "INR")} still owed across ${
+                              billing.totals.invoiceCount === 1 ? "1 invoice" : `${billing.totals.invoiceCount} invoices`
+                            }.`
+                          : "Everything invoiced has been paid."}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">This client has not been invoiced yet.</p>
+                )
+              ) : (
+                // The API's own wording for whatever is not available, rather
+                // than a sentence reworded here that could go stale.
+                <p className="text-sm text-muted-foreground">
+                  {billing.messages[0] ?? "Invoices for this client cannot be listed right now."}
+                </p>
+              )}
             </div>
           )}
 
@@ -293,7 +596,7 @@ export function LeadDetailSheet({
             {/* LD-A7. Separate from "Convert to Contact" above: a contact is a
                 person in the CRM, a client is who an invoice is addressed to,
                 and a lead can become both. */}
-            {onConvertToClient && (
+            {onConvertToClient && !billing && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -310,14 +613,15 @@ export function LeadDetailSheet({
             )}
           </div>
 
-          <Tabs defaultValue="activity">
+          <Tabs defaultValue="timeline">
             <TabsList className="w-full">
-              <TabsTrigger value="activity" className="flex-1">Activity</TabsTrigger>
+              <TabsTrigger value="timeline" className="flex-1">Timeline</TabsTrigger>
+              <TabsTrigger value="followups" className="flex-1">Follow-ups</TabsTrigger>
               <TabsTrigger value="notes" className="flex-1">Notes</TabsTrigger>
-              {attachments && <TabsTrigger value="attachments" className="flex-1">Attachments</TabsTrigger>}
+              {attachments && <TabsTrigger value="attachments" className="flex-1">Files</TabsTrigger>}
             </TabsList>
 
-            <TabsContent value="activity" className="space-y-3">
+            <TabsContent value="timeline" className="space-y-3">
               {onAddActivity && (
                 <div className="space-y-2 rounded-md border border-border p-3">
                   <div className="flex gap-2">
@@ -370,24 +674,39 @@ export function LeadDetailSheet({
               )}
 
               <ul className="space-y-3">
-                {sortedActivities.map((activity) => (
-                  <li key={activity.id} className="border-l-2 border-border pl-3">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary" className="capitalize">{activity.activityType}</Badge>
-                      <span className="text-xs text-muted-foreground">
-                        {formatDistanceToNow(new Date(activity.createdAt), { addSuffix: true })}
-                      </span>
-                    </div>
-                    <p className="text-sm font-medium">{activity.subject}</p>
-                    {activity.description && (
-                      <p className="text-sm text-muted-foreground">{activity.description}</p>
-                    )}
-                  </li>
-                ))}
-                {sortedActivities.length === 0 && (
-                  <p className="text-sm text-muted-foreground">No activity logged yet.</p>
+                {timeline.map((entry) => {
+                  const Icon = TIMELINE_ICON[entry.kind];
+                  return (
+                    <li key={entry.id} className="flex gap-2 border-l-2 border-border pl-3">
+                      <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="secondary">{TIMELINE_KIND_LABEL[entry.kind]}</Badge>
+                          <span className="text-xs text-muted-foreground">
+                            {formatDistanceToNow(new Date(entry.at), { addSuffix: true })}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium">{entry.title}</p>
+                        {entry.detail && <p className="text-sm text-muted-foreground">{entry.detail}</p>}
+                      </div>
+                    </li>
+                  );
+                })}
+                {timeline.length === 0 && (
+                  <p className="text-sm text-muted-foreground">Nothing has happened on this lead yet.</p>
                 )}
               </ul>
+            </TabsContent>
+
+            <TabsContent value="followups">
+              <LeadFollowups
+                key={lead.id}
+                leadId={lead.id}
+                owners={owners}
+                leadOwnerId={lead.assignedTo}
+                canManage={followups?.canManage === true}
+                onChanged={followups?.onChanged}
+              />
             </TabsContent>
 
             <TabsContent value="notes" className="space-y-3">

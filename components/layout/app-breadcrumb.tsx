@@ -17,6 +17,10 @@ import {
 
 // Plain words for the segments the URL uses. Anything not listed is title-cased,
 // so a new module reads sensibly here before it gets an entry of its own.
+//
+// A few segments mean different things depending on what they sit under — "new"
+// is a new role under Roles and a new invoice under Invoices — so those are read
+// from the pair below first, which is why this map alone is not enough.
 const SEGMENT_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   leads: "Leads",
@@ -26,12 +30,24 @@ const SEGMENT_LABELS: Record<string, string> = {
   roles: "Roles",
   new: "New role",
   billing: "Billing",
+  "billing-clients": "Clients",
+  "billing-products": "Products & services",
+  "billing-settings": "Invoice settings",
+  "billing-invoices": "Invoices",
+  approvals: "Waiting for approval",
+  edit: "Edit",
   security: "Security",
   usage: "Plan & usage",
   integrations: "Integrations",
   setup: "Company setup",
   "ads-manager": "Ads Manager",
   campaigns: "Campaigns",
+};
+
+// Segments whose meaning depends on their parent, keyed "<parent>/<segment>".
+const LABELS_IN_CONTEXT: Record<string, string> = {
+  "roles/new": "New role",
+  "billing-invoices/new": "New invoice",
 };
 
 // Segments that have no page of their own: shown as plain text, never as a link,
@@ -49,6 +65,9 @@ export function AppBreadcrumb() {
   const pathname = usePathname();
   const params = useParams<{ orgnization: string }>();
   const roleDetail = useAppSelector((state) => state.teamRoles.detail);
+  // The open invoice, for the same reason the role is read here: its number is
+  // already in the store, so the trail needs no second request to name it.
+  const activeInvoice = useAppSelector((state) => state.invoices.activeInvoice);
   const orgSlug = params?.orgnization ?? "";
 
   const path = workspacePath(pathname);
@@ -62,9 +81,14 @@ export function AppBreadcrumb() {
     const previous = segments[index - 1];
     // A role id is opaque in the URL; the role's own label is what a person reads.
     const isRoleId = previous === "roles" && segment !== "new";
+    // An invoice id is opaque too; its own number is what a person reads, and an
+    // unnumbered draft says so rather than showing a database id.
+    const isInvoiceId = previous === "billing-invoices" && segment !== "new" && segment !== "approvals";
     const label = isRoleId
       ? roleDetail?.label || roleDetail?.name || "Role"
-      : SEGMENT_LABELS[segment] ?? titleCase(segment);
+      : isInvoiceId
+        ? activeInvoice?.invoiceNumber || "Draft invoice"
+        : LABELS_IN_CONTEXT[`${previous}/${segment}`] ?? SEGMENT_LABELS[segment] ?? titleCase(segment);
 
     return {
       label,

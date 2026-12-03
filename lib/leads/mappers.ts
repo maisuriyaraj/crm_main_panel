@@ -6,8 +6,11 @@
 // strings (Set<string> selection, string equality checks, etc).
 
 import type {
+  AssignmentMode,
+  AssignmentTargetType,
   DuplicateLeadMatch,
   DuplicateLeadResult,
+  LeadAssignmentRule,
   Lead,
   LeadActivity,
   LeadActivityType,
@@ -86,6 +89,42 @@ export const mapLeadFromApi = (raw: any): Lead => ({
   customFields: raw.custom_fields ? (raw.custom_fields as LeadCustomFieldValues) : undefined,
   tags: Array.isArray(raw.tags) ? raw.tags.map((tag: any) => tag.name) : [],
   convertedContactId: toStringId(raw.converted_contact_id),
+  // Absent unless the lead became a billing client and the organization has
+  // Billing, so the detail shows no invoices section at all rather than an
+  // empty one.
+  billing: raw.billing?.client
+    ? {
+        client: {
+          id: String(raw.billing.client.id),
+          companyName: raw.billing.client.company_name ?? "",
+          status: toText(raw.billing.client.status),
+          paymentTerms: toText(raw.billing.client.payment_terms),
+        },
+        invoices: (raw.billing.invoices ?? []).map((invoice: any) => ({
+          id: String(invoice.id),
+          number: toText(invoice.number),
+          status: toText(invoice.status),
+          totalMinor: toNumber(invoice.total_minor),
+          currency: toText(invoice.currency),
+          issueDate: toText(invoice.issue_date),
+          dueDate: toText(invoice.due_date),
+          // Added once payments existed: a row showing a total with no balance
+          // makes a part-paid invoice look unpaid.
+          amountPaidMinor: toNumber(invoice.amount_paid_minor),
+          balanceMinor: toNumber(invoice.balance_minor),
+        })),
+        totals: {
+          invoiceCount: toNumber(raw.billing.totals?.invoice_count) ?? 0,
+          outstandingMinor: toNumber(raw.billing.totals?.outstanding_minor),
+          currency: toText(raw.billing.totals?.currency),
+        },
+        invoicesAvailable: raw.billing.invoices_available === true,
+        // Payments across a client's invoices are a later feature, so an empty
+        // payments list is not read as "never paid".
+        paymentsAvailable: raw.billing.payments_available === true,
+        messages: Array.isArray(raw.billing.messages) ? raw.billing.messages.map(String) : [],
+      }
+    : undefined,
   createdAt: raw.created_at,
   updatedAt: raw.updated_at,
   restoreDeadline: toText(raw.restore_deadline),
@@ -109,6 +148,34 @@ export const mapCustomFieldFromApi = (raw: any): LeadCustomFieldDefinition => ({
   isRequired: raw.is_required === true,
   sortOrder: raw.sort_order ?? 0,
   active: raw.active !== false,
+});
+
+// One auto-assignment rule. The API sends the source, the person and the team
+// already resolved, so the screen can name them without three more requests.
+export const mapAssignmentRuleFromApi = (raw: any): LeadAssignmentRule => ({
+  id: String(raw.id),
+  name: raw.name,
+  sourceId: raw.source_id === null || raw.source_id === undefined ? null : String(raw.source_id),
+  source: raw.source
+    ? { id: String(raw.source.id), name: raw.source.name, isActive: raw.source.is_active !== false }
+    : null,
+  targetType: raw.target_type as AssignmentTargetType,
+  targetUserId: raw.target_user_id === null || raw.target_user_id === undefined ? null : String(raw.target_user_id),
+  targetUser: raw.target_user
+    ? {
+        id: String(raw.target_user.id),
+        fullName: raw.target_user.full_name ?? "",
+        email: raw.target_user.email ?? "",
+        status: raw.target_user.status ?? "",
+      }
+    : null,
+  targetTeamId: raw.target_team_id === null || raw.target_team_id === undefined ? null : String(raw.target_team_id),
+  targetTeam: raw.target_team
+    ? { id: String(raw.target_team.id), name: raw.target_team.name, memberCount: raw.target_team.member_count ?? 0 }
+    : null,
+  mode: (raw.assignment_mode ?? "round_robin") as AssignmentMode,
+  priority: raw.priority ?? 0,
+  isActive: raw.is_active !== false,
 });
 
 const mapDuplicateMatchFromApi = (raw: any): DuplicateLeadMatch => ({

@@ -1,19 +1,58 @@
 # Lead assignment and limits
 **SRS section:** 5.7 (and the Tenant Panel side of 3.3's MA-P8) · **Requirement IDs:** LD-S1, LD-S2, MA-P8 · **Priority:** Must 2, Should 1 · **Feature flag:** crm_enabled (Plan & usage and the bell: none)
 **Project:** crm_main_panel (Tenant Panel UI) · **Other side:** [crm_backend](../../../../crm_backend/specs/leads/assignment-limits/spec.md)
-**Overall status in this project:** 🟡 (MA-P8 implemented 2026-11-09; LD-S2 partial, its import report waits for the import feature; LD-S1 not started; manual check pending)
+**Overall status in this project:** 🟡 (MA-P8 implemented 2026-11-09; LD-S1 implemented 2026-12-02; LD-S2 partial, its import report waits for the import feature; manual check pending)
 
 ## Summary
-Auto-assignment rules and the plan's limits. Since 2026-11-09 the panel shows what the plan allows and uses (Settings > Plan & usage), warns admins across the workspace at 80% and at the limit, shows the limit message when a create is refused, disables New Lead at the lead limit, tells admins about integration leads waiting at the limit, and has a notifications bell. Auto-assignment rules have no screen. Used by every member (Plan & usage, the bell), Tenant Admin (banner, held leads), Sales Manager.
+Auto-assignment rules and the plan's limits. Since 2026-11-09 the panel shows what the plan allows and uses (Settings > Plan & usage), warns admins across the workspace at 80% and at the limit, shows the limit message when a create is refused, disables New Lead at the lead limit, tells admins about integration leads waiting at the limit, and has a notifications bell. Since 2026-12-02 auto-assignment rules have a screen in Lead settings, where staff who shape the pipeline decide who new leads go to. Used by every member (Plan & usage, the bell), Tenant Admin (banner, held leads), Sales Manager.
 
 ## Implementation status
 Source: [OrbitOps SRS](../../../../docs/requirements/orbitops-srs.md). A requirement is fully done only when every project's spec shows ✅ or ➖; see the [coverage matrix](../../../../docs/requirements/coverage-matrix.md).
 
 | Req ID | Requirement | Priority | Status | Evidence | Missing or unclear |
 |---|---|---|---|---|---|
-| LD-S1 | Auto-assignment rules: round-robin or by source/category to a user or team. | Should | ❌ | — | No rules screen. |
+| LD-S1 | Auto-assignment rules: round-robin or by source/category to a user or team. | Should | ✅ | `components/leads/assignment-rules-tab.tsx`, `components/leads/lead-settings-dialog.tsx` (the fourth tab), `lib/store/slices/leadsSlice.ts` (`reqToGetAssignmentRules`, `reqToCreateAssignmentRule`, `reqToUpdateAssignmentRule`, `reqToReorderAssignmentRules`, `reqToDeleteAssignmentRule`), `lib/leads/types.ts`, `lib/leads/mappers.ts` (`mapAssignmentRuleFromApi`), `lib/constants.ts` (`leadAssignmentRules`, `leadAssignmentRulesOrder`) | Lead settings &rsaquo; Assignment rules: the rules in the order they are tried, each showing its source or "Any source", where the lead goes (the person, or the team with its member count), in turn or always the same person, and an on/off switch; up and down arrows reorder, which sends the whole order back; an add/edit form with a source picker, a target type, a member or team picker and the mode; delete behind a confirmation. The precedence note is on the screen. "By category" is not offered, because the backend does not match on categories. Not covered by tests. Manual check pending. |
 | LD-S2 | Lead creation (manual, import or integration) stops at the plan's max-leads limit, with a message to the tenant admin; imports report how many rows were skipped. | Must | 🟡 | `app/[orgnization]/leads/page.tsx` (`atLeadLimit`, the create `onFailure`), `lib/usage/mappers.ts` (`limitRefusalFrom`, `leadsFull`), `components/usage/held-leads-notice.tsx`, `components/usage/usage-banner.tsx`, `app/[orgnization]/settings/usage/page.tsx` | The Add Lead form shows the API's limit message on 409 `LIMIT_REACHED`; New Lead is disabled with a tooltip, and a notice shows, while leads are full; admins see the held integration leads. **The panel has no bulk create and no import**, so there is nothing to change there; the import result (created, skipped over limit) waits for the import feature (LD-A5) on both sides. Not covered by tests. Manual check pending. |
 | MA-P8 (SRS 3.3, Tenant Panel side) | Limits shall be enforced in the Tenant Panel: at the limit, creation is blocked with an upgrade message; at 80% and 100%, a usage alert fires (see 3.11). | Must | ✅ | `app/[orgnization]/settings/usage/page.tsx`, `components/usage/usage-meter.tsx`, `components/usage/usage-banner.tsx`, `components/layout/notifications-bell.tsx`, `lib/store/slices/usageSlice.ts`, `lib/store/slices/notificationsSlice.ts`, `hooks/useUsage.ts`, `components/team/invite-member-dialog.tsx`, `app/[orgnization]/settings/team/page.tsx`, `components/leads/lead-attachments.tsx`, `lib/leads/attachments.ts` (`storageFullMessage`) | Leads, seats and storage refusals show the upgrade wording for the caller's role; the 80% and 100% alerts reach admins as a banner and as bell notifications (the backend also emails them). Not covered by tests. Manual check pending. |
+
+## Decisions (UI, assignment rules, 2026-12-02)
+Decided while building. Change only through `/sdd-change`.
+- **Where it lives: a fourth tab in the Lead settings dialog** (Sources · Channels · Custom
+  fields · Assignment rules), opened from the Leads toolbar. That dialog is already gated by
+  `leads.pipeline.manage`, which is the permission the rule routes check, so the tab needs no
+  gate of its own and no new screen or route was added. Pipelines keep their own dialog, as
+  before.
+- **Order is the list, not a number.** The rules show in the order they are tried, numbered
+  1, 2, 3 for reading only, with up and down arrows. Moving a row sends every id in the new
+  order to `PUT /leads/assignment-rules/order`, which is what that route takes; `priority` is
+  never typed in. Plain arrow buttons rather than drag and drop, because the list is short,
+  the dialog already scrolls, and arrows work with a keyboard.
+- **Each row says what the rule does in words:** its source or "Any source", "Fixed" or
+  "In turn (round-robin)", an "Off" badge when switched off, and underneath "Goes to: " the
+  person, or the team with its member count (the API sends the count, so the screen asks for
+  nothing extra). A target that has gone — a member no longer active, a deleted team — says
+  so instead of showing a blank.
+- **The mode follows the target.** Picking one person forces "always the same person" and
+  hides the mode picker, because one person is the only candidate there can be, and the API
+  refuses `round_robin` there. A team or everyone offers both.
+- **The team option needs `team.view`**: without it the choice is disabled, since the picker
+  cannot list teams. The API would still accept a team id, but offering a picker that cannot
+  be filled would be worse.
+- **The source picker offers the switched-off sources a rule already uses**, marked
+  "(switched off)", so editing an old rule does not force a change of source. New rules are
+  offered the live sources only.
+- **Refusals stay on the screen,** not in a toast: the API's field messages where it sends
+  them, else plain words per code (`VALIDATION_FAILED`, `NOT_FOUND`, `FORBIDDEN`), with a
+  "Got it" button. The form keeps what was typed on a refusal.
+- **The precedence note is on the screen,** not only in this spec: "A rule beats 'assigned to
+  me'" explains that a member who only sees their own leads can create a lead a rule hands to
+  somebody else, and that an owner picked by hand is never overridden. That mirrors the
+  backend's decision; see the [backend spec](../../../../crm_backend/specs/leads/assignment-limits/spec.md).
+- **"By category" is not offered.** The backend matches only on source, because the SRS's
+  "category" is the lead's category tags, which have no managed list. Nothing in the UI hints
+  at a category rule.
+- **The empty list explains itself:** with no rules, a new lead with no owner stays
+  unassigned, unless the creator only sees their own leads, in which case it becomes theirs.
 
 ## Decisions (UI, 2026-11-09)
 Decided by Raj. Change only through `/sdd-change`.
@@ -37,11 +76,36 @@ The backend built LD-S2 and MA-P8 on 2026-11-09; routes and shapes are in the [b
 - **Bell** (SH-NT1, SH-NT2 in tenant-shell/notifications): `GET /app/notifications` (`unread`, `page`, `limit`; answers `unread_count` for the badge) and `POST /app/notifications/:id/read`. The types from this work are `usage.limit_warning`, `usage.limit_reached` and `usage.leads_held`; show `payload.message`, and open the usage view on click.
 - **Import (LD-A5):** when built, its result must show `skipped_over_limit` beside the other skip reasons.
 
+## Pending from the backend
+Nothing is outstanding for LD-S1: the rule routes, the shapes and the precedence are built
+and are listed in the [backend spec](../../../../crm_backend/specs/leads/assignment-limits/spec.md)
+(Decisions → "Auto-assignment rules", and API). Two things are worth knowing:
+- **The migration has not been run anywhere,** so this screen will fail against a database
+  that still has the old `source_name` column. It needs
+  `20261220000000-lead-assignment-rule-source` first.
+- **"By category" is not in the API** and was flagged to Raj rather than guessed at. If
+  categories later become a managed list, this screen gains a second picker.
+
+## Tests (assignment rules, 2026-12-02)
+**No test was written or run for this work, and no check was run** — not `npm test`,
+`npx tsc --noEmit`, `npm run build` or `npm run lint` — by Raj's instruction. Nothing on the
+rules screen is covered by a test, and nothing has been seen in a browser: the list and its
+order, the add and edit form, the forced mode for a one-person target, the delete
+confirmation, the reorder round trip and every error message are all unverified.
+
 ## Tests
 By Raj's decision no new test files were written. `npm test` 92 of 92, `npx tsc --noEmit` clean and `npm run build` succeed. `npm run lint` reports 217 problems both before and after this work (all in older files; none in the files added or changed here, except an `any` already on the Leads page). No existing test changed. Not covered by tests: everything above. Manual check pending (a browser run).
 
 ## Out-of-SRS behaviour
-None found.
+- The rules' on/off switch, the reorder arrows and the "always the same person" mode: the SRS
+  asks only for round-robin or by source/category, with no order, no switch and no fixed mode.
+- The on-screen note that a rule beats the "assigned to me" default.
 
 ## Change Request History
+- 2026-12-02: LD-S1 (panel side) built: an Assignment rules tab in the Lead settings dialog
+  with the rules in the order they are tried, up and down reordering that sends the whole
+  order, an add/edit form (source or "Any", person/team/everyone, in turn or fixed, on/off),
+  delete behind a confirmation, API refusals in plain words, and the note that a rule beats
+  the "assigned to me" default. No tests and no checks were run, by Raj's instruction. Asked
+  by Raj.
 - 2026-11-09: MA-P8 and LD-S2 (panel side) built: Settings > Plan & usage, the admins' usage banner, the limit message on lead create, New Lead disabled at the lead limit, the held integration leads notice, the notifications bell, and the seat and storage messages in the new upgrade wording. No bulk create or import exists to change. No new test files, by Raj's decision. Asked by Raj.

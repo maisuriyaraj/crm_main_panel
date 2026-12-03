@@ -12,6 +12,8 @@ import teamAuditReducer from "./slices/teamAuditSlice";
 import teamsReducer from "./slices/teamsSlice";
 import permissionCatalogReducer from "./slices/permissionCatalogSlice";
 import leadAttachmentsReducer from "./slices/leadAttachmentsSlice";
+import leadFollowupsReducer from "./slices/leadFollowupsSlice";
+import leadAnalyticsReducer from "./slices/leadAnalyticsSlice";
 import leadImportReducer from "./slices/leadImportSlice";
 import featuresReducer from "./slices/featuresSlice";
 import onboardingReducer from "./slices/onboardingSlice";
@@ -24,6 +26,7 @@ import billingReducer from "./slices/billingSlice";
 import billingSettingsReducer from "./slices/billingSettingsSlice";
 import billingClientsReducer from "./slices/billingClientsSlice";
 import billingProductsReducer from "./slices/billingProductsSlice";
+import invoicesReducer from "./slices/invoicesSlice";
 import orgSettingsReducer from "./slices/orgSettingsSlice";
 import notificationPreferencesReducer from "./slices/notificationPreferencesSlice";
 import { onSessionEnded } from "@/lib/auth/session";
@@ -44,6 +47,8 @@ const appReducer = combineReducers({
   teams: teamsReducer,
   permissionCatalog: permissionCatalogReducer,
   leadAttachments: leadAttachmentsReducer,
+  leadFollowups: leadFollowupsReducer,
+  leadAnalytics: leadAnalyticsReducer,
   leadImport: leadImportReducer,
   features: featuresReducer,
   onboarding: onboardingReducer,
@@ -56,6 +61,7 @@ const appReducer = combineReducers({
   billingSettings: billingSettingsReducer,
   billingClients: billingClientsReducer,
   billingProducts: billingProductsReducer,
+  invoices: invoicesReducer,
   orgSettings: orgSettingsReducer,
   notificationPreferences: notificationPreferencesReducer,
   // Add more reducers here as you create new slices

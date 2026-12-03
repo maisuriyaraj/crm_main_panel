@@ -26,6 +26,7 @@ import {
   type LeadCustomFieldType,
   type LeadPicklistEntry,
 } from "@/lib/leads/types";
+import { AssignmentRulesTab } from "@/components/leads/assignment-rules-tab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -119,7 +120,7 @@ export function LeadSettingsDialog({ open, onOpenChange, onChanged }: LeadSettin
         <DialogHeader>
           <DialogTitle>Lead settings</DialogTitle>
           <DialogDescription>
-            The lists your lead form offers, and the extra fields you want on every lead.
+            The lists your lead form offers, the extra fields you want on every lead, and who new leads go to.
           </DialogDescription>
         </DialogHeader>
 
@@ -128,6 +129,7 @@ export function LeadSettingsDialog({ open, onOpenChange, onChanged }: LeadSettin
             <TabsTrigger value="sources" className="flex-1">Sources</TabsTrigger>
             <TabsTrigger value="channels" className="flex-1">Channels</TabsTrigger>
             <TabsTrigger value="fields" className="flex-1">Custom fields</TabsTrigger>
+            <TabsTrigger value="assignment" className="flex-1">Assignment rules</TabsTrigger>
           </TabsList>
 
           <TabsContent value="sources">
@@ -152,6 +154,10 @@ export function LeadSettingsDialog({ open, onOpenChange, onChanged }: LeadSettin
 
           <TabsContent value="fields">
             <CustomFieldsTab definitions={customFields} busy={busy} onChanged={afterChange} />
+          </TabsContent>
+
+          <TabsContent value="assignment">
+            <AssignmentRulesTab onChanged={onChanged} />
           </TabsContent>
         </Tabs>
       </DialogContent>

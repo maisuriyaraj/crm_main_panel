@@ -2,6 +2,7 @@ import {
   BarChart3,
   Building,
   CreditCard,
+  FileText,
   LayoutDashboard,
   Megaphone,
   Package,
@@ -46,6 +47,9 @@ export type SettingsLink = {
 export const settingsLinks: SettingsLink[] = [
   { label: "Team", href: pageRoutes.settingsTeam, permission: "team.view" },
   { label: "Billing", href: pageRoutes.settingsBilling, permission: "billing.view" },
+  // The invoices this organization sends its own clients. Above the settings
+  // behind them, because this is the screen people actually work in.
+  { label: "Invoices", href: pageRoutes.invoices, permission: "invoices.view" },
   // `/auth/me` drops the invoices keys while billing_enabled is off, so this one
   // permission gates the flag and the role together.
   { label: "Invoice settings", href: pageRoutes.settingsBillingSettings, permission: "invoices.view" },
@@ -87,8 +91,10 @@ export const navGroups: NavGroupConfig[] = [
     items: [
       { label: "Team", icon: UsersRound, href: pageRoutes.settingsTeam, permission: "team.view", module: "team" },
       { label: "Billing", icon: CreditCard, href: pageRoutes.settingsBilling, permission: "billing.view", module: "billing" },
-      // How the organization invoices its own clients. Its own invoice screens do
-      // not exist yet, so only the settings page is linked.
+      // The invoices the organization sends its own clients, and the settings
+      // behind them. The list comes first: it is where the work happens, and the
+      // settings are set up once.
+      { label: "Invoices", icon: FileText, href: pageRoutes.invoices, permission: "invoices.view", module: "invoices" },
       { label: "Invoice settings", icon: ReceiptText, href: pageRoutes.settingsBillingSettings, permission: "invoices.view", module: "invoices" },
       // Whom the organization invoices. The clients.* keys live in the invoices
       // catalog module, so that is what explains it being unavailable.
@@ -103,19 +109,21 @@ export const navGroups: NavGroupConfig[] = [
 // The Create (+) menu. Each entry needs its module's `.create` key *and* a page
 // that can actually open a create form, so the menu never offers something that
 // leads nowhere. `param` is appended as `?<param>=1`; the module page reads it
-// once and opens its own create dialog.
+// once and opens its own create dialog. Left out, the link goes to a page that is
+// itself the create form — an invoice is too big for a dialog.
 export type CreateAction = {
   label: string;
   icon: LucideIcon;
   href: string;
   permission: string;
   module: string;
-  param: string;
+  param?: string;
 };
 
 export const createActions: CreateAction[] = [
   { label: "New lead", icon: UserPlus, href: pageRoutes.leads, permission: "leads.create", module: "leads", param: "new" },
   { label: "New contact", icon: Users, href: pageRoutes.contacts, permission: "contacts.create", module: "contacts", param: "new" },
+  { label: "New invoice", icon: FileText, href: pageRoutes.invoiceNew, permission: "invoices.create", module: "invoices" },
   { label: "New client", icon: Building, href: pageRoutes.billingClients, permission: "clients.manage", module: "invoices", param: "new" },
   { label: "New product or service", icon: Package, href: pageRoutes.billingProducts, permission: "products.manage", module: "invoices", param: "new" },
 ];

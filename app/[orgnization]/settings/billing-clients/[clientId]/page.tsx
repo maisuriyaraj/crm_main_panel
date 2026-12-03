@@ -7,6 +7,7 @@ import { ArrowLeft, ExternalLink, FileText, Pencil, ReceiptText } from "lucide-r
 
 import { notify } from "@/lib/commonFunctions";
 import { useAuth } from "@/hooks/useAuth";
+import { useDateFormat } from "@/hooks/useDateFormat";
 import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import {
   clearActiveClient,
@@ -33,12 +34,16 @@ import {
   type ClientErrorTarget,
   type ClientStatus,
 } from "@/lib/clients/types";
-import { buildOrgRoute, pageRoutes } from "@/lib/constants";
+// The badge and the status wording are the invoice feature's own, so a status
+// reads the same here as it does on the invoice screens.
+import type { InvoiceStatus } from "@/lib/invoices/types";
+import { buildOrgRoute, invoiceRoute, pageRoutes } from "@/lib/constants";
 
 import { NoAccess } from "@/components/auth/no-access";
 import { ClientDuplicateDialog } from "@/components/billing/client-duplicate-dialog";
 import { ClientFormDialog, type ClientFormServerError } from "@/components/billing/client-form-dialog";
 import { CreditLimitWarning } from "@/components/billing/credit-limit-warning";
+import { InvoiceStatusBadge } from "@/components/billing/invoice-status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,13 +61,14 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 
-// One client (SRS 7.7, BI-CL2): their profile, the CRM lead they came from, and
-// where their invoices, payments and balance will go.
+// One client (SRS 7.7, BI-CL2): their profile, the CRM lead they came from,
+// their invoices and what they still owe.
 //
-// Those last three cannot be shown: no invoice exists anywhere in the product
-// yet. The API answers them as empty with `invoicesAvailable: false`, and this
-// page says so in words — an empty "No invoices" table would read as "never
-// invoiced", which is a different claim and not one anybody can make.
+// The invoices, the balance and the credit-limit check are real since the
+// invoice feature shipped. One thing is still missing and is said rather than
+// implied: there is no single list of everything this client has paid, because
+// payments are recorded against one invoice at a time. An empty list would read
+// as "never paid", which is a different claim.
 export default function BillingClientPage() {
   const { can } = useAuth();
   if (!can("clients.view")) {
@@ -78,6 +84,7 @@ function ClientDetail() {
   const orgSlug = params?.orgnization ?? "";
   const clientId = params?.clientId ?? "";
   const { can } = useAuth();
+  const { formatDate } = useDateFormat();
   const canManage = can("clients.manage");
 
   const { activeClient, isLoadingOne, error } = useAppSelector((state) => state.billingClients);
@@ -346,54 +353,101 @@ function ClientDetail() {
                 )}
               </div>
 
-              {/* BI-CL3's warning, in the one state it can be in today: the limit
-                  is real, what they owe is not knowable, so it says so. The same
-                  component is what the invoice form will warn with. */}
+              {/* BI-CL3's warning, now against a real balance. The same
+                  component the invoice form warns with, so the two screens can
+                  never disagree about whether a limit is exceeded. */}
               <CreditLimitWarning
                 client={client}
                 clientName={client.companyName}
                 currency={client.credit.currency}
                 currentOutstandingMinor={client.credit.outstandingMinor}
+                showWhenWithin
               />
 
               <p className="text-xs text-muted-foreground">
-                Nothing can be worked out yet: there are no invoices or payments in OrbitOps.
+                {client.totals.invoiceCount > 0
+                  ? `From ${client.totals.invoiceCount === 1 ? "1 invoice" : `${client.totals.invoiceCount} invoices`} you have issued them.`
+                  : "Nothing has been invoiced to this client yet, so every figure here is zero."}
               </p>
             </CardContent>
           </Card>
         </div>
       </div>
 
-      {/* Where BI-CL2's invoices and payments will go. Said in words rather than
-          shown as an empty table, which would read as "never invoiced". */}
+      {/* BI-CL2's invoices. Real since the invoice feature shipped; the list is
+          capped by the API, so the balance figures above are not a sum of it. */}
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
-            <ReceiptText className="size-4 text-primary" aria-hidden /> Invoices and payments
+            <ReceiptText className="size-4 text-primary" aria-hidden /> Invoices
           </CardTitle>
+          {can("invoices.create") && client.status === "active" && (
+            <Button size="sm" asChild>
+              <Link href={buildOrgRoute(orgSlug, pageRoutes.invoiceNew)}>New invoice</Link>
+            </Button>
+          )}
         </CardHeader>
-        <CardContent>
-          {client.invoicesAvailable ? (
-            <p className="text-sm text-muted-foreground">No invoices for this client yet.</p>
-          ) : (
+        <CardContent className="space-y-3">
+          {!client.invoicesAvailable ? (
+            // The API's own wording for whatever it cannot answer, rather than a
+            // sentence reworded here that could go stale.
+            <p className="text-sm text-muted-foreground">
+              {client.messages[0] ?? "Invoices for this client cannot be listed right now."}
+            </p>
+          ) : client.invoices.length === 0 ? (
             <div className="flex flex-col items-start gap-3 rounded-md border border-dashed p-6 text-sm">
               <FileText className="size-6 text-muted-foreground" aria-hidden />
               <div className="space-y-1">
-                <p className="font-medium">
-                  {client.messages[0] ?? "Invoicing is not available yet."}
-                </p>
+                <p className="font-medium">This client hasn&apos;t been invoiced yet.</p>
                 <p className="text-muted-foreground">
-                  Creating, sending and getting paid for a client invoice is still being built. When it arrives, this
-                  client&apos;s invoices, payments and outstanding balance will show here — and you&apos;ll be warned if
-                  an invoice would take them past their credit limit.
+                  {client.status === "inactive"
+                    ? "They are inactive, so a new invoice can't be raised for them. Make them active again first."
+                    : "Raise one and it will show here, with what they still owe."}
                 </p>
               </div>
-              <Button variant="outline" size="sm" asChild>
-                <Link href={buildOrgRoute(orgSlug, pageRoutes.settingsBillingSettings)}>
-                  Set up your invoice details
-                </Link>
-              </Button>
             </div>
+          ) : (
+            <ul className="divide-y divide-border">
+              {client.invoices.map((invoice) => (
+                <li key={invoice.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <div className="min-w-0">
+                    {can("invoices.view") ? (
+                      <Link
+                        href={buildOrgRoute(orgSlug, invoiceRoute(invoice.id))}
+                        className="font-medium underline-offset-2 hover:underline"
+                      >
+                        {invoice.number ?? "Draft invoice"}
+                      </Link>
+                    ) : (
+                      <span className="font-medium">{invoice.number ?? "Draft invoice"}</span>
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Issued {formatDate(invoice.issueDate)} · due {formatDate(invoice.dueDate)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <InvoiceStatusBadge status={invoice.status as InvoiceStatus} />
+                    <div className="text-right">
+                      <p className="tabular-nums">{formatMinor(invoice.totalMinor, invoice.currency)}</p>
+                      {invoice.amountPaidMinor > 0 && invoice.balanceMinor > 0 && (
+                        <p className="text-xs text-muted-foreground">
+                          {formatMinor(invoice.balanceMinor, invoice.currency)} still owed
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {/* Said rather than left as an empty list: a client's payments across
+              their invoices are a later feature. A payment against a single
+              invoice is recorded on that invoice. */}
+          {!client.paymentsAvailable && (
+            <p className="text-xs text-muted-foreground">
+              Payments are recorded on each invoice. A single list of everything this client has paid is still to come.
+            </p>
           )}
         </CardContent>
       </Card>
