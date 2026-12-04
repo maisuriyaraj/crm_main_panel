@@ -21,6 +21,9 @@ import adIntegrationsReducer from "./slices/adIntegrationsSlice";
 import adLeadFormsReducer from "./slices/adLeadFormsSlice";
 import adInsightsReducer from "./slices/adInsightsSlice";
 import adCreativesReducer from "./slices/adCreativesSlice";
+import adSetsReducer from "./slices/adSetsSlice";
+import adOptimisationReducer from "./slices/adOptimisationSlice";
+import adAudiencesReducer from "./slices/adAudiencesSlice";
 import usageReducer from "./slices/usageSlice";
 import notificationsReducer from "./slices/notificationsSlice";
 import billingReducer from "./slices/billingSlice";
@@ -56,7 +59,10 @@ const appReducer = combineReducers({
   adIntegrations: adIntegrationsReducer,
   adLeadForms: adLeadFormsReducer,
   adInsights: adInsightsReducer,
+  adAudiences: adAudiencesReducer,
   adCreatives: adCreativesReducer,
+  adSets: adSetsReducer,
+  adOptimisation: adOptimisationReducer,
   usage: usageReducer,
   notifications: notificationsReducer,
   billing: billingReducer,

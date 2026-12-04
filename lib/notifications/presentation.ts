@@ -37,6 +37,8 @@ const LOOKS: Record<string, Look> = {
   "billing.invoice_overdue": { Icon: AlertTriangle, tone: "text-destructive" },
   "ads.campaign_paused": { Icon: Megaphone, tone: "text-muted-foreground" },
   "ads.campaign_budget_exhausted": { Icon: Megaphone, tone: "text-destructive" },
+  "ads.campaign_budget_warning": { Icon: Megaphone, tone: "text-primary" },
+  "ads.campaign_budget_pace": { Icon: Gauge, tone: "text-primary" },
   "usage.limit_warning": { Icon: Gauge, tone: "text-primary" },
   "usage.limit_reached": { Icon: Gauge, tone: "text-destructive" },
   "usage.leads_held": { Icon: Gauge, tone: "text-destructive" },

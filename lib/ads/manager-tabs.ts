@@ -1,7 +1,7 @@
 import { pageRoutes } from "@/lib/constants";
 
 // The Ad Manager's tabs. All six the product asks for are here, including the
-// five whose feature has not been built: a tab that quietly disappears reads as
+// three whose feature has not been built: a tab that quietly disappears reads as
 // a missing feature, while one that leads to a not-found page reads as a broken
 // app. Each unbuilt tab opens a page that says plainly what is still to come.
 export type AdManagerTabKey =
@@ -26,21 +26,9 @@ export type AdManagerTab = {
 
 export const AD_MANAGER_TABS: AdManagerTab[] = [
   { key: "campaigns", label: "Campaigns", route: pageRoutes.adsManagerCampaigns, built: true },
-  {
-    key: "ad-sets",
-    label: "Ad Sets",
-    route: pageRoutes.adsManagerAdSets,
-    built: false,
-    blurb: "Ad sets group the ads inside a campaign and hold the audience, placement and schedule each group is shown with.",
-  },
+  { key: "ad-sets", label: "Ad Sets", route: pageRoutes.adsManagerAdSets, built: true },
   { key: "creatives", label: "Creatives", route: pageRoutes.adsManagerCreatives, built: true },
-  {
-    key: "audiences",
-    label: "Audiences",
-    route: pageRoutes.adsManagerAudiences,
-    built: false,
-    blurb: "Audiences are the groups of people your ads are shown to, including lists built from your own CRM contacts.",
-  },
+  { key: "audiences", label: "Audiences", route: pageRoutes.adsManagerAudiences, built: true },
   {
     key: "ab-testing",
     label: "A/B testing",

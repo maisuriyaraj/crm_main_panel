@@ -157,6 +157,34 @@ export interface AdCampaignRowMetrics extends AdCampaignMetrics {
     roas: AdFigure;
 }
 
+// How much of a campaign's budget has gone. Which spend it is measured against
+// depends on the kind of budget, and `period` says which, because a daily budget
+// starts again every day while a lifetime one is spent once over the whole run.
+// `spent_percent` is null — never 0 — for a campaign with no budget at the
+// platform, since "no budget" and "nothing spent" are different things.
+export interface AdCampaignBudgetProgress {
+    basis: "daily" | "lifetime" | null;
+    budget_minor: number | null;
+    spent_minor: number | null;
+    spent_percent: number | null;
+    period: "today" | "campaign_to_date" | null;
+    available: boolean;
+    unavailable_reason: string | null;
+    // What the budget alerts have already announced for this campaign (AD-B2):
+    // `level_sent` is 0, 80 or 100, and `ahead_of_pace` is true while it is spending
+    // fast enough to run out before its run ends. A bar showing 94% without saying
+    // "you were told at 80%" only invites the question.
+    alert: AdCampaignBudgetAlert | null;
+}
+
+export interface AdCampaignBudgetAlert {
+    basis: "daily" | "lifetime" | null;
+    level_sent: number;
+    last_sent_at: string | null;
+    ahead_of_pace: boolean;
+    thresholds: number[];
+}
+
 export interface AdCampaignRow {
     id: string;
     external_id: string;
@@ -174,6 +202,8 @@ export interface AdCampaignRow {
     budget_daily_minor: number | null;
     budget_lifetime_minor: number | null;
     budget_basis: "daily" | "lifetime" | null;
+    budget_spent_percent: number | null;
+    budget_progress: AdCampaignBudgetProgress | null;
     starts_at: string | null;
     ends_at: string | null;
     last_synced_at: string | null;

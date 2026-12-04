@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ServerList, type ServerListColumn } from "@/components/shared/server-list";
 import { Truncated } from "@/components/shared/field-help";
 import { AdCampaignToggle } from "@/components/ads/campaign-toggle";
+import { AdBudgetBar } from "@/components/ads/budget-bar";
 
 // The campaigns table itself: every column the Campaigns tab shows, on the one
 // shared list surface, so it sorts, pages, remembers its columns and exports the
@@ -186,7 +187,20 @@ export function AdCampaignsTable({
             money(row.budget_daily_minor, row)
           ),
       },
-      { key: "spent", header: "Spent", render: (row) => money(row.metrics.spend_minor, row) },
+      {
+        // The spend-vs-budget bar lives in this cell rather than in a column of
+        // its own: it is the same two numbers the column already shows, and a
+        // new key here would not be in the stored column chooser, so it could
+        // never be hidden like every other column can.
+        key: "spent",
+        header: "Spent",
+        render: (row) => (
+          <div className="space-y-1">
+            <span>{money(row.metrics.spend_minor, row)}</span>
+            <AdBudgetBar progress={row.budget_progress} currency={row.currency} compact />
+          </div>
+        ),
+      },
       {
         key: "reach",
         header: "Reach",

@@ -153,16 +153,13 @@ export function AdManagerShell() {
               />
             </div>
           )}
-          <Button
-            variant="outline"
-            onClick={() =>
-              setComingSoon({
-                title: "Pixel & tracking",
-                blurb: "Pixel and conversion tracking will let you record what happened on your own site after someone clicked an ad, and tie it back to a lead.",
-              })
-            }
-          >
-            <Target aria-hidden /> Pixel &amp; tracking
+          {/* Tracking sources are a section of the Audiences tab, because a
+              retargeting audience cannot be built without a pixel and the two
+              are always set up together. */}
+          <Button variant="outline" asChild>
+            <Link href={`${buildOrgRoute(org, pageRoutes.adsManagerAudiences)}?section=tracking`}>
+              <Target aria-hidden /> Pixel &amp; tracking
+            </Link>
           </Button>
           <Button
             onClick={() =>

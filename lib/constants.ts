@@ -243,8 +243,42 @@ export const apiRoutes = {
     // The ad platforms' published size, shape and length limits, so a file can
     // be pre-checked before it is uploaded. The API checks it again either way.
     adCreativeSpecs: "/app/integrations/ads/creatives/specs",
+    // Ad sets: who an ad set is aimed at, what it may spend and when it runs.
+    // An ad set is the organization's own record until it is published, so all of
+    // this works with no ad platform connected. One ad set's own paths hang off
+    // this one ("/{id}", "/{id}/publish" — publishing is the only call here that
+    // reaches Meta).
+    adSets: "/app/integrations/ads/ad-sets",
+    // The two lookups that do reach a platform: how many people a targeting could
+    // reach, and the platform's own interest list. Both answer "not available"
+    // with a reason rather than failing when a platform cannot be asked.
+    adSetEstimate: "/app/integrations/ads/ad-sets/estimate",
+    adSetInterests: "/app/integrations/ads/ad-sets/interests",
+    // Auto-optimisation: the toggle and the limits that let OrbitOps move part of the
+    // weakest ad set's daily budget to the strongest one, and the log of every
+    // decision it made. Reading and saving reach no platform; only the run does.
+    adOptimisation: "/app/integrations/ads/ad-sets/optimisation",
+    adBudgetShifts: "/app/integrations/ads/ad-sets/optimisation/shifts",
+    adOptimisationRun: "/app/integrations/ads/ad-sets/optimisation/run",
     // The lead forms on each connected account, and which of a form's questions
     // answers which lead field. One form's own paths hang off the provider's
     // ("/{provider}/lead-forms/{formId}/mapping", ".../watch").
+    // Saved audiences: the reusable groups of people an ad can be aimed at, of all
+    // five kinds. An audience is the organization's own record until OrbitOps builds
+    // it at the platform, which happens in the background — so creating one answers
+    // at once with the audience marked Building. One audience's own paths hang off
+    // this one ("/{id}", "/{id}/resync").
+    adAudiences: "/app/integrations/ads/audiences",
+    // How many of your own leads a saved view would put into an audience, counted
+    // under your own record scope, before anything is created.
+    adAudienceCrmPreview: "/app/integrations/ads/audiences/crm-preview",
+    // Step one of the customer-list upload: the file goes up once, and the API reads
+    // it, hashes it in memory and throws the file away before answering. Only hashes
+    // are kept, and only until the audience is built.
+    adAudienceUploadPreview: "/app/integrations/ads/audiences/upload-preview",
+    // The pixels and conversion tags the organization has told OrbitOps about, with
+    // the status of each. One source's own paths hang off this one ("/{id}",
+    // "/{id}/check" — the check is the only one that reaches a platform).
+    adTrackingSources: "/app/integrations/ads/tracking-sources",
     adLeadForms: "/app/integrations/ads",
 }
