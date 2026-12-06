@@ -8,11 +8,11 @@
 // documents that both call themselves an invoice, which is why the API paths are
 // `/app/billing/invoices` (received) and `/app/billing-invoices` (sent).
 
-import { formatMinor } from "@/lib/clients/types";
+import { formatMinor, formatMinorShort } from "@/lib/clients/types";
 import type { ClientAddress, ClientPaymentTerms } from "@/lib/clients/types";
 import type { ProductUnit } from "@/lib/products/types";
 
-export { formatMinor };
+export { formatMinor, formatMinorShort };
 
 // ─── Statuses ────────────────────────────────────────────────────────────────
 
@@ -24,45 +24,65 @@ export type InvoiceStatus =
   | "overdue"
   | "void";
 
-export type InvoiceStatusFilter = InvoiceStatus | "all";
+// "Partial" is reported by the list and the summary but is not a stored status: the
+// server works it out from the balance on every read (issued, something paid, something
+// still owed) so it can never drift from the payments. A badge can show it; nothing
+// should ever try to set it.
+//
+// The SRS's badge list also names "Viewed". It is deliberately absent here, not
+// forgotten: nothing in the product knows when a client opened an invoice, so the
+// server cannot report it. A badge that can never appear, or a filter that always comes
+// back empty, is worse than one that is simply not offered — it needs its own
+// open-tracking feature first.
+export type InvoiceDerivedStatus = "partial";
+export type InvoiceDisplayStatus = InvoiceStatus | InvoiceDerivedStatus;
 
-// What each status is called on screen, and what it means. "Partly paid" is not
-// here on purpose: it is a balance, not a status, so a part-paid invoice is still
-// sent or overdue and the row says so beside its balance.
-export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
+export type InvoiceStatusFilter = InvoiceDisplayStatus | "all";
+
+// What each status is called on screen, and what it means.
+export const INVOICE_STATUS_LABEL: Record<InvoiceDisplayStatus, string> = {
   draft: "Draft",
   pending_approval: "Waiting for approval",
   sent: "Sent",
   paid: "Paid",
   overdue: "Overdue",
   void: "Voided",
+  partial: "Partly paid",
 };
 
-export const INVOICE_STATUS_HELP: Record<InvoiceStatus, string> = {
+export const INVOICE_STATUS_HELP: Record<InvoiceDisplayStatus, string> = {
   draft: "Yours to change. The client has not seen it.",
   pending_approval: "Someone with approval rights has to approve it before it goes out.",
   sent: "The client has it. Changes from here are recorded as a revision.",
   paid: "Paid in full. It can no longer be changed.",
   overdue: "Past its due date and still owed.",
   void: "Withdrawn. Kept for the record, and nothing more can be done to it.",
+  partial: "Part of it has been paid and the rest is still owed.",
 };
 
 // How each status looks. Deliberately not `destructive` for void: withdrawing an
-// invoice is a decision somebody made, not an error.
-export const INVOICE_STATUS_VARIANT: Record<InvoiceStatus, "default" | "secondary" | "outline" | "warning" | "destructive"> = {
+// invoice is a decision somebody made, not an error. Partly paid is the lighter
+// form of paid, because that is where it is heading.
+export const INVOICE_STATUS_VARIANT: Record<InvoiceDisplayStatus, "default" | "secondary" | "outline" | "warning" | "destructive" | "success"> = {
   draft: "outline",
   pending_approval: "warning",
   sent: "secondary",
   paid: "default",
   overdue: "destructive",
   void: "outline",
+  partial: "success",
 };
 
+// The status dropdown's options. These must stay the statuses the server can actually
+// return and filter on — it publishes the list as `status_filters` on every list
+// response. Nothing here is hardcoded from the SRS's badge list: an option the server
+// cannot answer would simply come back empty.
 export const INVOICE_STATUS_FILTERS: Array<{ value: InvoiceStatusFilter; label: string }> = [
   { value: "all", label: "All invoices" },
   { value: "draft", label: "Drafts" },
   { value: "pending_approval", label: "Waiting for approval" },
   { value: "sent", label: "Sent" },
+  { value: "partial", label: "Partly paid" },
   { value: "overdue", label: "Overdue" },
   { value: "paid", label: "Paid" },
   { value: "void", label: "Voided" },
@@ -283,6 +303,12 @@ export interface InvoiceActions {
   void: boolean;
   downloadPdf: boolean;
   attachFiles: boolean;
+  // Always true: the copy is a fresh draft, so even a paid or void invoice can be
+  // the template for the next one.
+  duplicate: boolean;
+  // Only a paid invoice has a receipt. Anything else would be a document saying
+  // money arrived when it has not.
+  convertToReceipt: boolean;
 }
 
 // ─── The invoice ─────────────────────────────────────────────────────────────
@@ -320,6 +346,11 @@ export interface Invoice {
   approvedAt: string | null;
   sentAt: string | null;
   lastEmailedAt: string | null;
+  // When the client first opened the emailed link. Null means there is no record
+  // of a view — which is also every invoice sent before this was tracked, so it
+  // must not be read as "they ignored it".
+  viewedAt: string | null;
+  viewed: boolean;
   paidAt: string | null;
   voidedAt: string | null;
   voidReason: string | null;
@@ -333,7 +364,13 @@ export interface Invoice {
 }
 
 // A row in the list: the invoice, plus the little its client needs to show.
-export interface InvoiceRow extends Invoice {
+//
+// `status` here is the display status, so it may be `partial`, which the stored column
+// never is. `statusStored` is what the column actually says, for anything that has to
+// reason about the lifecycle rather than draw a badge.
+export interface InvoiceRow extends Omit<Invoice, "status"> {
+  status: InvoiceDisplayStatus;
+  statusStored: InvoiceStatus;
   client: InvoiceRowClient | null;
 }
 
@@ -390,12 +427,23 @@ export interface InvoiceOutcome {
 
 // Over everything the filters match, not over the page: a total that changed
 // when you turned the page would be no use to anybody.
+// BI-D1's figures for one currency.
+//
+// There is one of these per currency actually present, never one for the whole list:
+// two invoices in different currencies are two different quantities, and adding a
+// $1,000 invoice to a ₹1,000 one would give 2,000 of nothing. The cards are drawn per
+// row, so an organization that only ever bills in rupees sees exactly one set and one
+// that bills abroad sees each currency kept apart.
 export interface InvoiceSummary {
   currency: string;
   billedMinor: number;
+  // What has actually been received, including part payments — not the total of
+  // invoices marked paid.
   paidMinor: number;
   pendingMinor: number;
   overdueMinor: number;
+  // What is still owed on invoices that have been part paid.
+  partialMinor: number;
   draftMinor: number;
   counts: {
     total: number;
@@ -404,6 +452,9 @@ export interface InvoiceSummary {
     sent: number;
     paid: number;
     overdue: number;
+    // Counted beside the stored statuses, not instead of them: a part-paid sent
+    // invoice is one `sent` and one `partial`.
+    partial: number;
     void: number;
   };
 }

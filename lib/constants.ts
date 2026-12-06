@@ -51,6 +51,10 @@ export const pageRoutes = {
     // asks for must lead somewhere rather than to a not-found page.
     adsManager: "/ads-manager",
     adsManagerCampaigns: "/ads-manager/campaigns",
+    // The Create Campaign wizard. Its own page rather than a dialog, because a
+    // nine-step form that is saved step by step has to survive a reload and be
+    // returned to by link.
+    adsManagerCampaignNew: "/ads-manager/campaigns/new",
     adsManagerAdSets: "/ads-manager/ad-sets",
     adsManagerCreatives: "/ads-manager/creatives",
     adsManagerAudiences: "/ads-manager/audiences",
@@ -65,6 +69,7 @@ export const billingClientRoute = (clientId: string) => `${pageRoutes.billingCli
 // One invoice, and the form that edits it. A draft is edited freely; a sent
 // invoice opens the same form, which says that saving records a revision.
 export const invoiceRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}`;
+export const invoiceDetailRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}`;
 export const invoiceEditRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}/edit`;
 
 // Joins an org id/slug with a pageRoutes value. `route` already carries its
@@ -116,6 +121,9 @@ export const apiRoutes = {
     // The board, grouped by stage, and the advanced filter builder: its field
     // catalog and the POST that takes a condition tree too long for a URL.
     leadsKanban: "/leads/kanban",
+    // LD-V4's calendar: the same list grouped by the day each lead falls on,
+    // over a from/to window the screen works out from day, week or month.
+    leadsCalendar: "/leads/calendar",
     // LD-R1's six widgets, in one answer, counted on the server over the
     // member's own record scope.
     leadAnalytics: "/leads/analytics",
@@ -222,7 +230,11 @@ export const apiRoutes = {
     // "/{provider}/sync", "/{provider}/campaigns").
     adIntegrations: "/app/integrations/ads",
     // Every connected platform's campaigns in one list, for the platform
-    // switcher's "All" option.
+    // switcher's "All" option. One campaign's own paths hang off this one, and
+    // all of them act on a campaign the platform already has: "/{id}/pause" and
+    // "/{id}/resume" for the switch, "/{id}" (PATCH) to change its name, budget
+    // or schedule, "/{id}/archive" to retire it, and "/{id}/duplicate" to copy
+    // it into a new draft. Duplicate is the only one that calls no platform.
     adCampaignsCombined: "/app/integrations/ads/campaigns",
     // The nine KPI cards and the two charts, all three worked out by the API
     // from the figures the sync stored. They take the same date range and
@@ -233,6 +245,14 @@ export const apiRoutes = {
     // which call the ad platform and wait for it to confirm.
     adCampaignTable: "/app/integrations/ads/campaigns/table",
     adCampaignExport: "/app/integrations/ads/campaigns/export",
+    // The Create Campaign wizard. A campaign is the organization's own draft row
+    // until it is published, so every step here is saved with no ad platform
+    // involved: "/campaigns/drafts" lists the ones still open, "/campaigns/draft"
+    // starts one from a platform and an account, and one draft's own paths hang
+    // off this one ("/{id}", "/{id}/{step}" for the per-step save,
+    // "/{id}/publish"). Publishing is the only call here that reaches a platform.
+    adCampaignDrafts: "/app/integrations/ads/campaigns/drafts",
+    adCampaignDraft: "/app/integrations/ads/campaigns/draft",
     adKpis: "/app/integrations/ads/kpis",
     adChartPerformance: "/app/integrations/ads/charts/performance",
     adChartChannelMix: "/app/integrations/ads/charts/channel-mix",

@@ -128,6 +128,21 @@ export const createActions: CreateAction[] = [
   { label: "New product or service", icon: Package, href: pageRoutes.billingProducts, permission: "products.manage", module: "invoices", param: "new" },
 ];
 
+// The two entries the SRS's "+ New" list names that cannot be offered as a create.
+//
+// A payment is never raised on its own: it is always money against a particular
+// invoice, so it is recorded from that invoice's page. A menu item that could only
+// take you to a list and ask you to pick one first is a longer road to the same place,
+// so it is said rather than linked.
+//
+// Credit notes do not exist anywhere in the product yet — no screen, no API, no table.
+// They are shown greyed so the menu matches what was promised and nobody goes looking
+// for a screen that was never built.
+export const unavailableCreateActions: Array<{ label: string; note: string }> = [
+  { label: "New payment", note: "Record a payment from the invoice it is against." },
+  { label: "New credit note", note: "Not available yet." },
+];
+
 export type ModuleOff = { module: string; reason: string } | null;
 
 // Create is a write, so unlike the nav it is never offered on the strength of an

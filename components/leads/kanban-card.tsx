@@ -45,23 +45,31 @@ interface KanbanCardProps {
   owners: LeadOwner[];
   onOpen: (leadId: string) => void;
   dragOverlay?: boolean;
+  // The Grid view shows the same card where there is nothing to drop onto, so
+  // the card does not drag there and the cursor says so. The content is
+  // identical: a lead must look the same wherever it is browsed.
+  static?: boolean;
 }
 
-export function KanbanCard({ lead, owners, onOpen, dragOverlay }: KanbanCardProps) {
+export function KanbanCard({ lead, owners, onOpen, dragOverlay, static: isStatic }: KanbanCardProps) {
+  // `inert` covers both cases that must not drag: the overlay being rendered
+  // for a card already in flight, and a card in the grid.
+  const inert = dragOverlay || isStatic;
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: lead.id,
-    disabled: dragOverlay,
+    disabled: inert,
   });
 
   return (
     <Card
-      ref={dragOverlay ? undefined : setNodeRef}
-      {...(dragOverlay ? {} : listeners)}
-      {...(dragOverlay ? {} : attributes)}
+      ref={inert ? undefined : setNodeRef}
+      {...(inert ? {} : listeners)}
+      {...(inert ? {} : attributes)}
       onClick={() => onOpen(lead.id)}
       className={cn(
-        "cursor-grab py-3 shadow-sm transition-shadow hover:shadow-md active:cursor-grabbing",
-        isDragging && !dragOverlay && "touch-none opacity-0",
+        "py-3 shadow-sm transition-shadow hover:shadow-md",
+        isStatic ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
+        isDragging && !inert && "touch-none opacity-0",
       )}
     >
       <CardContent className="space-y-2 px-3">

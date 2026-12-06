@@ -18,6 +18,14 @@ const badgeVariants = cva(
         // waiting for approval, say. The same warning token the alert uses, so
         // the two read as one thing.
         warning: "border-warning/60 bg-warning/15 text-foreground",
+        // A lighter form of `default`, for a state on its way to that one — an
+        // invoice part paid is heading for paid. Same token at low opacity, so the
+        // pair reads as two stages of one thing rather than two unrelated states.
+        success: "border-primary/50 bg-primary/15 text-foreground",
+        // A client has opened the invoice. Its own token rather than a reuse of
+        // success or warning, because a viewed invoice is neither progress toward
+        // payment nor a problem — it is a separate fact about the same row.
+        viewed: "border-viewed/50 bg-viewed/15 text-foreground",
       },
     },
     defaultVariants: {

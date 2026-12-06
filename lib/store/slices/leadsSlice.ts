@@ -7,6 +7,7 @@ import {
   mapDuplicateResultFromApi,
   mapLeadActivityFromApi,
   mapLeadBoardFromApi,
+  mapLeadCalendarFromApi,
   mapLeadFromApi,
   mapLeadNoteFromApi,
   mapLeadPicklistFromApi,
@@ -19,6 +20,7 @@ import type {
   LeadActivity,
   LeadBoard,
   LeadBoardColumn,
+  LeadCalendar,
   LeadCustomFieldDefinition,
   LeadNote,
   LeadPicklistEntry,
@@ -46,6 +48,25 @@ interface LeadsState {
   board: LeadBoard | null;
   boardLoading: boolean;
   boardError: string | null;
+
+  // The Grid view. It reads the same list the table does, so it needs no
+  // endpoint of its own — only somewhere to keep the pages it has loaded,
+  // because a grid grows downward instead of replacing what is on screen.
+  // `gridPage` is the last page appended, so "load more" knows what to ask for
+  // next without the screen keeping a second page counter.
+  gridLeads: Lead[];
+  gridPagination: ListPagination | null;
+  gridPage: number;
+  gridLoading: boolean;
+  // True only while a later page is being appended, so the cards already on
+  // screen stay put instead of being replaced by a loading state.
+  gridLoadingMore: boolean;
+  gridError: string | null;
+
+  // The Calendar view (LD-V4): the same list grouped by day over a window.
+  calendar: LeadCalendar | null;
+  calendarLoading: boolean;
+  calendarError: string | null;
 
   // What the advanced filter builder may offer. Loaded once per screen.
   filterFields: FilterFieldCatalog | null;
@@ -95,6 +116,17 @@ const initialState: LeadsState = {
   board: null,
   boardLoading: false,
   boardError: null,
+
+  gridLeads: [],
+  gridPagination: null,
+  gridPage: 0,
+  gridLoading: false,
+  gridLoadingMore: false,
+  gridError: null,
+
+  calendar: null,
+  calendarLoading: false,
+  calendarError: null,
 
   filterFields: null,
   filterFieldsLoading: false,
@@ -152,6 +184,94 @@ export const reqToGetLeads = createAsyncThunk<
 
       return rejectWithValue({
         message: error?.response?.data?.message || "Failed to load leads",
+      });
+    }
+  }
+);
+
+// The Grid view's read. It is the very same `GET /leads` the table uses — the
+// same filters, search, sort, paging and record scope — and differs only in what
+// the reducer does with the answer: a grid appends a page to the cards already
+// shown instead of replacing them. `append` says which of the two this is, so
+// the first page of a new filter set can never be appended to the old one's.
+export const reqToGetLeadsGrid = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadsGrid",
+  async ({ data, append, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leads, { params: data ?? {} });
+
+      onSuccess?.(response.data);
+
+      return {
+        append: append === true,
+        leads: (response.data?.data ?? []).map(mapLeadFromApi),
+        pagination: mapPaginationFromApi(response.data?.pagination),
+        hasAnyWithoutFilters: response.data?.has_any_without_filters !== false,
+        emptyState: mapEmptyStateFromApi(response.data?.empty_state),
+        totalMatching: Number(response.data?.total_matching ?? response.data?.pagination?.total ?? 0),
+      };
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load leads",
+      });
+    }
+  }
+);
+
+// LD-V4's calendar read. The same filters, search and sort as every other view,
+// plus which date the leads hang off (`by`) and the window (`from`/`to`) the
+// screen worked out from day, week or month.
+export const reqToGetLeadsCalendar = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadsCalendar",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.leadsCalendar, { params: data ?? {} });
+
+      onSuccess?.(response.data);
+
+      return mapLeadCalendarFromApi(response.data?.data);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load the calendar",
+      });
+    }
+  }
+);
+
+// LD-V4's drag to reschedule. It answers the whole updated lead, exactly as
+// quick-edit does, so the card already moved on screen is reconciled against
+// what was really saved rather than against a copy kept in the component.
+export const reqToRescheduleLead = createAsyncThunk<
+  any,
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToRescheduleLead",
+  async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const { id, ...rest } = data;
+      const response = await Axios.patch(`${apiRoutes.leads}/${id}/reschedule`, rest);
+
+      onSuccess?.(response.data);
+
+      return mapLeadFromApi(response.data?.data);
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to reschedule lead",
       });
     }
   }
@@ -1134,6 +1254,108 @@ const leadsSlice = createSlice({
       state.error = action.payload?.message || "An error occurred";
     });
 
+    // The Grid's own pages. A first page replaces, a later page appends — and
+    // only the appending case leaves the cards on screen while it loads, so a
+    // "load more" never blanks the grid the member is reading.
+    builder.addCase(reqToGetLeadsGrid.pending, (state, action) => {
+      const appending = (action.meta.arg as any)?.append === true;
+      state.gridError = null;
+      if (appending) state.gridLoadingMore = true;
+      else state.gridLoading = true;
+    });
+    builder.addCase(reqToGetLeadsGrid.fulfilled, (state, action) => {
+      state.gridLoading = false;
+      state.gridLoadingMore = false;
+      state.gridError = null;
+      const incoming: Lead[] = action.payload.leads;
+
+      if (action.payload.append) {
+        // A lead already on screen is never added twice: the page below may have
+        // shifted under us if somebody else changed a lead while this one was
+        // being read, and a duplicate card is worse than a missing one.
+        const known = new Set(state.gridLeads.map((lead) => lead.id));
+        state.gridLeads = [...state.gridLeads, ...incoming.filter((lead) => !known.has(lead.id))];
+      } else {
+        state.gridLeads = incoming;
+      }
+
+      state.gridPagination = action.payload.pagination;
+      state.gridPage = action.payload.pagination?.page ?? 1;
+      state.hasAnyWithoutFilters = action.payload.hasAnyWithoutFilters;
+      state.emptyState = action.payload.emptyState;
+      // The same number the table and the board show, from the same field.
+      state.totalMatching = action.payload.totalMatching;
+    });
+    builder.addCase(reqToGetLeadsGrid.rejected, (state, action) => {
+      state.gridLoading = false;
+      state.gridLoadingMore = false;
+      state.gridError = action.payload?.message || "An error occurred";
+    });
+
+    builder.addCase(reqToGetLeadsCalendar.pending, (state) => {
+      state.calendarLoading = true;
+      state.calendarError = null;
+    });
+    builder.addCase(reqToGetLeadsCalendar.fulfilled, (state, action) => {
+      state.calendarLoading = false;
+      state.calendarError = null;
+      state.calendar = action.payload;
+      // The same number every other view shows, from the same field.
+      state.totalMatching = action.payload.totalMatching;
+    });
+    builder.addCase(reqToGetLeadsCalendar.rejected, (state, action) => {
+      state.calendarLoading = false;
+      state.calendarError = action.payload?.message || "An error occurred";
+    });
+
+    // A rescheduled lead, reconciled from the server's own answer like a quick
+    // edit. The card has already moved on screen; this puts it on the day the
+    // lead really ended up on, which is not always the day it was dropped —
+    // the API keeps the time of day and its own time zone decides the date.
+    //
+    // It is deliberately not a refetch: a window can be ninety days of cards,
+    // and re-reading all of them to move one card would blank the calendar
+    // somebody is dragging in. A refusal is what reloads the window, because
+    // only the server knows where the lead really is.
+    builder.addCase(reqToRescheduleLead.fulfilled, (state, action) => {
+      const saved: Lead | undefined = action.payload;
+      if (!saved?.id || !state.calendar) return;
+
+      // Which day the saved lead now belongs to, read from the field the
+      // calendar is grouped by. Only the date part is taken, so the day is the
+      // one the API's own `date` strings use.
+      const field = state.calendar.by === "created_at" ? saved.createdAt : saved.nextFollowupAt;
+      const day = field ? String(field).slice(0, 10) : null;
+
+      state.calendar.days = state.calendar.days.map((entry) => {
+        const had = entry.leads.some((lead) => lead.id === saved.id);
+        const belongs = entry.date === day;
+
+        if (had && !belongs) {
+          // Gone from this day. Its count drops with it, or the day would keep
+          // claiming a lead that is no longer on it.
+          return {
+            ...entry,
+            count: Math.max(0, entry.count - 1),
+            leads: entry.leads.filter((lead) => lead.id !== saved.id),
+          };
+        }
+
+        if (belongs) {
+          return had
+            // Already here: only the lead's own values changed.
+            ? { ...entry, leads: entry.leads.map((lead) => (lead.id === saved.id ? saved : lead)) }
+            : { ...entry, count: entry.count + 1, leads: [...entry.leads, saved] };
+        }
+
+        return entry;
+      });
+
+      // The same lead may be on screen in another view that is still loaded.
+      state.leads = state.leads.map((lead) => (lead.id === saved.id ? saved : lead));
+      state.gridLeads = state.gridLeads.map((lead) => (lead.id === saved.id ? saved : lead));
+    });
+
     // An inline edit deliberately does not set `isLoading`: the row has already
     // changed on screen and a loading state would undo that. What comes back is
     // the lead as it was really saved, so the row is replaced with it — which is
@@ -1143,6 +1365,13 @@ const leadsSlice = createSlice({
       const saved: Lead | undefined = action.payload;
       if (!saved?.id) return;
       state.leads = state.leads.map((lead) => (lead.id === saved.id ? saved : lead));
+      state.gridLeads = state.gridLeads.map((lead) => (lead.id === saved.id ? saved : lead));
+      if (state.calendar) {
+        state.calendar.days = state.calendar.days.map((entry) => ({
+          ...entry,
+          leads: entry.leads.map((lead) => (lead.id === saved.id ? saved : lead)),
+        }));
+      }
       if (state.board) {
         state.board.columns = state.board.columns.map((column) => ({
           ...column,

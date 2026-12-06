@@ -6,16 +6,43 @@ import {
   INVOICE_STATUS_VARIANT,
   formatMinor,
   type Invoice,
-  type InvoiceStatus,
+  type InvoiceDisplayStatus,
 } from "@/lib/invoices/types";
 import { Badge } from "@/components/ui/badge";
 
 // One badge for every place an invoice's state is shown, so the list, the detail
 // and the approval queue cannot word or colour the same state three ways.
-export function InvoiceStatusBadge({ status, className }: { status: InvoiceStatus; className?: string }) {
+//
+// It takes the display status, which a list row may report as "Partly paid" — a
+// state worked out from the balance on read and never stored. The detail screen
+// passes the stored status, which is simply a narrower set of the same values.
+export function InvoiceStatusBadge({ status, className }: { status: InvoiceDisplayStatus; className?: string }) {
   return (
     <Badge variant={INVOICE_STATUS_VARIANT[status]} className={cn("whitespace-nowrap", className)}>
       {INVOICE_STATUS_LABEL[status]}
+    </Badge>
+  );
+}
+
+// "Viewed" is not a status either, for the same kind of reason: a client can open
+// an invoice and still not pay it, so it sits beside the status rather than
+// replacing it. Collapsing the two would hide the one that matters — an overdue
+// invoice that has been read is still overdue.
+//
+// Shown only when there is a record of a view. A null date means nothing was
+// recorded, which is also true of every invoice sent before this was tracked, so
+// no "Not viewed" badge is drawn: that would read as proof the client ignored it.
+export function ViewedBadge({
+  invoice,
+  className,
+}: {
+  invoice: Pick<Invoice, "viewed">;
+  className?: string;
+}) {
+  if (!invoice.viewed) return null;
+  return (
+    <Badge variant="viewed" className={cn("whitespace-nowrap", className)}>
+      Viewed
     </Badge>
   );
 }

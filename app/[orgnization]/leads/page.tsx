@@ -31,7 +31,10 @@ import {
   reqToGetLeadSources,
   reqToGetLeadStatuses,
   reqToGetLeads,
+  reqToGetLeadsCalendar,
+  reqToGetLeadsGrid,
   reqToGetPipelines,
+  reqToRescheduleLead,
   reqToQuickEditLead,
   reqToUpdateLead,
   reqToUpdateLeadNote,
@@ -53,6 +56,8 @@ import {
   type DuplicateLeadResult,
   type Lead,
   type LeadActivityType,
+  type LeadCalendarBasis,
+  type LeadCalendarSpan,
   type LeadCallStatus,
   type LeadLifecycle,
   type LeadInlinePatch,
@@ -99,6 +104,9 @@ import { LeadSettingsDialog } from "@/components/leads/lead-settings-dialog";
 import { DuplicateLeadDialog } from "@/components/leads/duplicate-lead-dialog";
 import { DeletedLeadsView } from "@/components/leads/deleted-leads-view";
 import { KanbanBoard } from "@/components/leads/kanban-board";
+import { LeadsGrid } from "@/components/leads/leads-grid";
+import { LeadsCalendar } from "@/components/leads/leads-calendar";
+import { fromApiDay, momentOnDay, rangeFor, shift, toApiDay } from "@/lib/leads/calendar";
 import { PipelineSelector } from "@/components/leads/pipeline-selector";
 import { PipelineSettingsDialog } from "@/components/leads/pipeline-settings-dialog";
 import { StageReasonDialog, type StageReasonRequest } from "@/components/leads/stage-reason-dialog";
@@ -120,7 +128,13 @@ import { useUsage } from "@/hooks/useUsage";
 import { formatCount, leadsFull, limitRefusalFrom } from "@/lib/usage/mappers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
-type ViewMode = "list" | "kanban" | "analytics" | "deleted";
+type ViewMode = "list" | "kanban" | "grid" | "calendar" | "analytics" | "deleted";
+
+// The views that read the lead list itself, as against the Deleted and
+// Analytics tabs, which each read something else. They share one filter state,
+// one saved-views bar and one match count.
+const LIST_VIEWS: ViewMode[] = ["list", "kanban", "grid", "calendar"];
+const isListView = (view: ViewMode) => LIST_VIEWS.includes(view);
 
 const LIST_KEY = "leads";
 
@@ -211,6 +225,14 @@ function LeadsWorkspace() {
   const totalMatching = useAppSelector((state) => state.leads.totalMatching);
   const board = useAppSelector((state) => state.leads.board);
   const boardLoading = useAppSelector((state) => state.leads.boardLoading);
+  // The Grid keeps the pages it has loaded, because it grows downward rather
+  // than replacing what is on screen.
+  const gridLeads = useAppSelector((state) => state.leads.gridLeads);
+  const gridPage = useAppSelector((state) => state.leads.gridPage);
+  const gridLoading = useAppSelector((state) => state.leads.gridLoading);
+  const gridLoadingMore = useAppSelector((state) => state.leads.gridLoadingMore);
+  const calendar = useAppSelector((state) => state.leads.calendar);
+  const calendarLoading = useAppSelector((state) => state.leads.calendarLoading);
   const filterFields = useAppSelector((state) => state.leads.filterFields);
   const statuses = useAppSelector((state) => state.leads.statuses);
   const statusesLoading = useAppSelector((state) => state.leads.statusesLoading);
@@ -266,6 +288,17 @@ function LeadsWorkspace() {
   const [loadingColumnId, setLoadingColumnId] = useState<string | null>(null);
   // The column a quick-add was started from, so the new lead lands there.
   const [quickAddStageId, setQuickAddStageId] = useState<string | undefined>(undefined);
+
+  // LD-V4's calendar. How wide a window is on screen, which date puts a lead on
+  // a day, and the date the window is built around. None of these is a filter:
+  // they decide which window is read, not which leads match, which is why they
+  // are not in `filters` and are not saved with a view.
+  const [calendarSpan, setCalendarSpan] = useState<LeadCalendarSpan>("month");
+  const [calendarBy, setCalendarBy] = useState<LeadCalendarBasis>("next_followup_at");
+  const [calendarAnchor, setCalendarAnchor] = useState<Date>(() => new Date());
+  // The lead whose follow-up is being saved from a drag, so a second drop on
+  // the same card cannot start a second request.
+  const [reschedulingId, setReschedulingId] = useState<string | null>(null);
 
   const [detailLeadId, setDetailLeadId] = useState<string | null>(null);
   // The lead whose client is being created, so the button can show it is busy
@@ -369,7 +402,12 @@ function LeadsWorkspace() {
     filters,
     hasFilters,
     onApplyFilters: applyFilters,
-    onApplyViewMode: (mode) => setView(mode === "kanban" ? "kanban" : "list"),
+    // A saved view can carry its layout. "table" is the API's name for the List
+    // tab; anything it does not know about opens the list rather than a blank tab.
+    onApplyViewMode: (mode) =>
+      setView(
+        mode === "kanban" ? "kanban" : mode === "grid" ? "grid" : mode === "calendar" ? "calendar" : "list",
+      ),
   });
 
   const clearFilters = () => {
@@ -389,6 +427,26 @@ function LeadsWorkspace() {
     [list.filters, list.perPage, list.sort],
   );
 
+  // The Grid's query is the board's: the table's filters, search, sort and page
+  // size, with the page left off because the grid asks for pages one after
+  // another and appends them. Nothing about which leads match is grid-only.
+  const gridQuery = boardQuery;
+
+  // The calendar's query: the same filters, search and sort as every other
+  // view, plus the window. The window is worked out from the span and the date
+  // being looked at — the API takes a from/to range and knows nothing about
+  // day, week or month — so there is no calendar-shaped filter anywhere.
+  const calendarQuery = useMemo(() => {
+    const { from, to } = rangeFor(calendarSpan, calendarAnchor);
+    return {
+      ...list.filters,
+      ...(list.sort.sortBy ? { sort_by: list.sort.sortBy, sort_dir: list.sort.sortDir } : {}),
+      by: calendarBy,
+      from: toApiDay(from),
+      to: toApiDay(to),
+    };
+  }, [list.filters, list.sort, calendarSpan, calendarBy, calendarAnchor]);
+
   // Held until the board is known, or the first page would be the default
   // pipeline's and then be replaced a moment later by the remembered one's. If
   // the pipelines themselves can't be read, the list still loads: the API falls
@@ -405,8 +463,20 @@ function LeadsWorkspace() {
       dispatch(reqToGetLeadBoard({ data: boardQuery }));
       return;
     }
+    // The Grid always starts again at the first page here. This effect runs
+    // when the filters, the search or the sort changed, and appending a new
+    // filter set's first page onto the old set's cards would show leads that no
+    // longer match.
+    if (view === "grid") {
+      dispatch(reqToGetLeadsGrid({ data: { ...gridQuery, page: 1 }, append: false }));
+      return;
+    }
+    if (view === "calendar") {
+      dispatch(reqToGetLeadsCalendar({ data: calendarQuery }));
+      return;
+    }
     dispatch(reqToGetLeads({ data: query }));
-  }, [dispatch, query, boardQuery, activePipelineId, pipelinesError, view]);
+  }, [dispatch, query, boardQuery, gridQuery, calendarQuery, activePipelineId, pipelinesError, view]);
 
   useEffect(() => {
     refreshLeads();
@@ -520,11 +590,14 @@ function LeadsWorkspace() {
   );
   const bulkStages = orderedStages.filter((stage) => !stage.requiresReason);
 
-  // LD-V5: one count for both views. The board's answer and the table's answer
-  // each carry it, so whichever is on screen reports the same number.
+  // LD-V5: one count for every view that reads the list. The table's answer,
+  // the board's answer and the grid's answer each carry it, so whichever is on
+  // screen reports the same number.
   const total = view === "kanban"
     ? (board ? board.totalMatching : totalMatching)
-    : (pagination?.total ?? leads.length);
+    : view === "grid" || view === "calendar"
+      ? totalMatching
+      : (pagination?.total ?? leads.length);
   const chosen = selectionCount(list.selection);
   const allMatching = list.selection.mode === "all_matching";
 
@@ -776,7 +849,9 @@ function LeadsWorkspace() {
   // and the board and the table never both hold the rows at once.
   const findLoadedLead = (leadId: string): Lead | undefined =>
     leads.find((candidate) => candidate.id === leadId)
-    ?? board?.columns.flatMap((column) => column.leads).find((candidate) => candidate.id === leadId);
+    ?? board?.columns.flatMap((column) => column.leads).find((candidate) => candidate.id === leadId)
+    ?? gridLeads.find((candidate) => candidate.id === leadId)
+    ?? calendar?.days.flatMap((day) => day.leads).find((candidate) => candidate.id === leadId);
 
   // Every stage change goes through here, whichever control started it, so the
   // "require a reason" rule is asked about once and in one place. A stage that
@@ -951,6 +1026,68 @@ function LeadsWorkspace() {
         onFailure: (error: unknown) => {
           setLoadingColumnId(null);
           failed("Couldn't load more cards. Please try again.")(error);
+        },
+      }),
+    );
+  };
+
+  // The Grid's foot: the next page of the same list, appended to the cards
+  // already on screen. The page asked for is the last one the store recorded
+  // plus one, so a second click while the first is still loading cannot skip a
+  // page — and the reducer drops any lead already shown, so it cannot double
+  // one either.
+  const handleLoadMoreGrid = () => {
+    if (gridLoadingMore) return;
+    dispatch(
+      reqToGetLeadsGrid({
+        data: { ...gridQuery, page: gridPage + 1 },
+        append: true,
+        onFailure: failed("Couldn't load more leads. Please try again."),
+      }),
+    );
+  };
+
+  // ─── The calendar (LD-V4) ──────────────────────────────────────────────────
+
+  // One step back or forward, in whatever the span is. The window is derived
+  // from this, so moving it is all it takes to read another period.
+  const stepCalendar = (by: number) => setCalendarAnchor((current) => shift(calendarSpan, current, by));
+
+  // A day cell with more leads than it can show hands the whole calendar over
+  // to that one day, rather than trying to draw two hundred chips in a cell.
+  // It is a narrowing of the window, not of the filters, so nothing the member
+  // has filtered or searched for is touched.
+  const openCalendarDay = (day: string) => {
+    setCalendarAnchor(fromApiDay(day));
+    setCalendarSpan("day");
+  };
+
+  // Dragging a card onto another day. The card has already moved on screen;
+  // what comes back replaces it, so the lead ends up on the day the server
+  // really put it on — which is not always the day it was dropped, because the
+  // API keeps the time of day and its own time zone decides the date. A refusal
+  // reads the window again, so the card goes back from the server's own answer
+  // rather than from a copy kept here.
+  const handleReschedule = (leadId: string, day: string) => {
+    if (reschedulingId) return;
+    const lead = findLoadedLead(leadId);
+    setReschedulingId(leadId);
+    dispatch(
+      reqToRescheduleLead({
+        // The time of day is kept: somebody who set a follow-up for 10:30 still
+        // means 10:30 after the card is moved to another date.
+        data: { id: leadId, next_followup_at: momentOnDay(day, lead?.nextFollowupAt) },
+        onSuccess: () => {
+          setReschedulingId(null);
+          // The sheet may be open on this lead, and its own read is what carries
+          // the timeline entry the reschedule just wrote.
+          refreshDetailLead();
+        },
+        onFailure: (error: unknown) => {
+          setReschedulingId(null);
+          failed("Couldn't reschedule that lead. Please try again.")(error);
+          // Only the server knows where the lead really is now.
+          dispatch(reqToGetLeadsCalendar({ data: calendarQuery }));
         },
       }),
     );
@@ -1498,6 +1635,8 @@ function LeadsWorkspace() {
         <TabsList>
           <TabsTrigger value="list">List</TabsTrigger>
           <TabsTrigger value="kanban">Kanban</TabsTrigger>
+          <TabsTrigger value="grid">Grid</TabsTrigger>
+          <TabsTrigger value="calendar">Calendar</TabsTrigger>
           {/* Whoever may delete a lead may see the ones that were deleted and
               bring them back: the API gates both on the same permission. */}
           {canDelete && <TabsTrigger value="deleted">Deleted</TabsTrigger>}
@@ -1505,7 +1644,7 @@ function LeadsWorkspace() {
         </TabsList>
       </Tabs>
 
-      {view === "list" || view === "kanban" ? (
+      {isListView(view) ? (
         <SavedViewsBar
           listKey={LIST_KEY}
           activeViewId={list.activeViewId}
@@ -1514,7 +1653,15 @@ function LeadsWorkspace() {
             filters,
             sort: list.sort,
             columns: list.columns,
-            viewMode: view === "kanban" ? "kanban" : "table",
+            // The API's own name for each layout: the table is "table" there,
+            // and the catalog already lists grid and calendar among the leads
+            // list's modes, so a saved view carries whichever tab is open with
+            // no new preference key. The calendar's span, its `by` and the date
+            // it is looking at are deliberately not saved: they say which
+            // window is being read, not which leads match, and a view that
+            // reopened on a period from months ago would look empty.
+            viewMode:
+              view === "kanban" ? "kanban" : view === "grid" ? "grid" : view === "calendar" ? "calendar" : "table",
           }}
         />
       ) : null}
@@ -1539,7 +1686,7 @@ function LeadsWorkspace() {
           </Button>
         )}
 
-        {view === "list" || view === "kanban" ? (
+        {isListView(view) ? (
           <>
           <Separator orientation="vertical" className="mx-1 h-6" />
 
@@ -1663,12 +1810,17 @@ function LeadsWorkspace() {
         ) : null}
       </div>
 
-      {/* LD-V5: the same count above both views, so switching between them never
-          looks like a different set of leads. */}
-      {(view === "list" || view === "kanban") && (
+      {/* LD-V5: the same count above every view that reads the list, so switching
+          between them never looks like a different set of leads. */}
+      {isListView(view) && (
         <p className="text-sm text-muted-foreground">
           {total.toLocaleString("en-IN")} {total === 1 ? "lead" : "leads"} match
-          {hasFilters ? " your filters" : " on this board"}
+          {/* The calendar's count is for the period on screen, not the whole
+              board: a calendar is a window by definition, so saying otherwise
+              would make it look as though leads had gone missing. */}
+          {view === "calendar"
+            ? (hasFilters ? " your filters in this period" : " in this period")
+            : hasFilters ? " your filters" : " on this board"}
         </p>
       )}
 
@@ -1767,6 +1919,48 @@ function LeadsWorkspace() {
           onLoadMore={handleLoadMoreColumn}
           loadingColumnId={loadingColumnId}
           onQuickAdd={canCreate && !atLeadLimit ? handleQuickAdd : undefined}
+        />
+      )}
+
+      {/* LD-V3: the same list, the same card as the board, laid out as a grid
+          for browsing. It reads GET /leads, so there is nothing here the table
+          and the board do not already share. */}
+      {view === "grid" && (
+        <LeadsGrid
+          leads={gridLeads}
+          owners={owners}
+          onOpen={setDetailLeadId}
+          total={total}
+          onLoadMore={gridLeads.length < total ? handleLoadMoreGrid : undefined}
+          isLoading={gridLoading}
+          isLoadingMore={gridLoadingMore}
+          emptyState={emptyState}
+          hasFilters={hasFilters}
+          onClearFilters={clearFilters}
+          createAction={canCreate && !atLeadLimit ? { label: "New Lead", onClick: openCreateFresh } : undefined}
+        />
+      )}
+
+      {/* LD-V4: the same list again, grouped by the day each lead falls on.
+          Day, week and month are one API window of different widths. Dragging a
+          card onto another day reschedules its follow-up, through the same
+          optimistic-then-reconciled path the table's inline edit uses. */}
+      {view === "calendar" && (
+        <LeadsCalendar
+          calendar={calendar}
+          owners={owners}
+          stages={orderedStages}
+          span={calendarSpan}
+          onSpanChange={setCalendarSpan}
+          by={calendarBy}
+          onByChange={setCalendarBy}
+          anchor={calendarAnchor}
+          onStep={stepCalendar}
+          onToday={() => setCalendarAnchor(new Date())}
+          onOpen={setDetailLeadId}
+          onReschedule={canUpdate ? handleReschedule : undefined}
+          onOpenDay={openCalendarDay}
+          isLoading={calendarLoading}
         />
       )}
 

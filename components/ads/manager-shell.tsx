@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { AdComingSoonDialog } from "@/components/ads/coming-soon";
 import { AdPlatformSwitcher } from "@/components/ads/platform-switcher";
 
 // Long enough that typing a campaign name isn't one request per letter, short
@@ -52,7 +51,6 @@ export function AdManagerShell() {
   const { platformStates, platformStatesLoaded } = useAppSelector((state) => state.adIntegrations);
   const { platform, preset, range, search, setPlatform, setPreset, setCustomDay, setSearch } = useAdManagerQuery();
 
-  const [comingSoon, setComingSoon] = useState<{ title: string; blurb?: string } | null>(null);
   const [searchInput, setSearchInput] = useState(search);
   // The last term this box put into the URL, so a term that came from anywhere
   // else can be told apart from the box's own writing.
@@ -161,16 +159,15 @@ export function AdManagerShell() {
               <Target aria-hidden /> Pixel &amp; tracking
             </Link>
           </Button>
-          <Button
-            onClick={() =>
-              setComingSoon({
-                title: "Create campaign",
-                blurb: "Creating a campaign from OrbitOps will write it straight to Meta or Google.",
-              })
-            }
-          >
-            <Plus aria-hidden /> Create campaign
-          </Button>
+          {/* The wizard builds the campaign in OrbitOps first; publishing it to
+              Meta or Google is a separate, deliberate step afterwards. */}
+          {can("ads.manage") && (
+            <Button asChild>
+              <Link href={buildOrgRoute(org, pageRoutes.adsManagerCampaignNew)}>
+                <Plus aria-hidden /> Create campaign
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -253,13 +250,6 @@ export function AdManagerShell() {
           );
         })}
       </nav>
-
-      <AdComingSoonDialog
-        open={!!comingSoon}
-        onOpenChange={(next) => !next && setComingSoon(null)}
-        title={comingSoon?.title ?? ""}
-        blurb={comingSoon?.blurb}
-      />
     </div>
   );
 }

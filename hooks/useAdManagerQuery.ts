@@ -49,6 +49,12 @@ export function useAdManagerQuery() {
   }, [preset, searchParams]);
 
   const search = searchParams.get("q") ?? "";
+  // Particular campaigns by their own ids, comma separated. Written by a screen
+  // that needs someone to land on one exact campaign — a just-published one —
+  // rather than on a search for its name, which two campaigns can share. It is a
+  // filter like any other, so it shows in the "showing …" line and is cleared by
+  // Clear filters; nothing writes it as a lasting preference.
+  const ids = searchParams.get("ids") ?? "";
   const pageAsked = Number(searchParams.get("page"));
   const page = Number.isFinite(pageAsked) && pageAsked >= 1 ? Math.floor(pageAsked) : 1;
 
@@ -88,7 +94,9 @@ export function useAdManagerQuery() {
 
   const setSearch = useCallback((value: string) => write({ q: value.trim() || null }), [write]);
 
+  const clearIds = useCallback(() => write({ ids: null }), [write]);
+
   const setPage = useCallback((next: number) => write({ page: next > 1 ? next : null }, { resetPage: false }), [write]);
 
-  return { platform, preset, range, search, page, setPlatform, setPreset, setCustomDay, setSearch, setPage };
+  return { platform, preset, range, search, ids, page, setPlatform, setPreset, setCustomDay, setSearch, clearIds, setPage };
 }

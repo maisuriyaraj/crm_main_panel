@@ -345,3 +345,49 @@ export interface LeadBoard {
   totalMatching: number;
   perPage: number;
 }
+
+// ─── The calendar (LD-V4) ────────────────────────────────────────────────────
+
+// Which date puts a lead on a day. The follow-up date is what a sales calendar
+// is for; the created date is the other reading the SRS asks for. Dragging is
+// only ever possible on the first: when a lead arrived cannot be changed.
+export type LeadCalendarBasis = "next_followup_at" | "created_at";
+
+export const CALENDAR_BASIS_LABEL: Record<LeadCalendarBasis, string> = {
+  next_followup_at: "Next follow-up",
+  created_at: "Created date",
+};
+
+// How wide a window is on screen. The API takes a from/to range and knows
+// nothing about these three; the screen turns whichever is chosen into a range.
+export type LeadCalendarSpan = "day" | "week" | "month";
+
+export const CALENDAR_SPAN_LABEL: Record<LeadCalendarSpan, string> = {
+  day: "Day",
+  week: "Week",
+  month: "Month",
+};
+
+export interface LeadCalendarDay {
+  // The day itself, as `YYYY-MM-DD` in the organization's own time zone — the
+  // zone the API cut the days in, not the reader's browser.
+  date: string;
+  // Every lead of that day, which can be more than the cards sent.
+  count: number;
+  leads: Lead[];
+  hasMore: boolean;
+}
+
+export interface LeadCalendar {
+  by: LeadCalendarBasis;
+  from: string;
+  to: string;
+  // The count for the window being read, the same field every other view shows.
+  totalMatching: number;
+  // Per day: how many cards the API will send, and whether its own day counts
+  // are complete. Absent on an older answer.
+  perDay?: number;
+  countsComplete?: boolean;
+  timeZone?: string;
+  days: LeadCalendarDay[];
+}

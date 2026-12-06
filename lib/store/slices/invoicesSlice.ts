@@ -12,6 +12,7 @@ import {
   mapInvoiceDetailFromApi,
   mapInvoiceRowFromApi,
   mapInvoiceSummaryFromApi,
+  mapInvoiceSummariesFromApi,
 } from "@/lib/invoices/mappers";
 import {
   invoiceErrorMessage,
@@ -42,7 +43,10 @@ interface InvoicesState {
   emptyState: ListEmptyState | null;
   hasAnyWithoutFilters: boolean;
   summary: InvoiceSummary | null;
-  // The organization's business currency, which every amount here is in.
+  summaries: InvoiceSummary[];
+  searchFields: string[];
+  // The organization's business currency. An individual invoice may be in another,
+  // which is why the cards read `summaries` and not this.
   currency: string;
   // The invoice whose page is open, with its lines, payments, files and history.
   activeInvoice: InvoiceDetail | null;
@@ -61,6 +65,8 @@ const initialState: InvoicesState = {
   emptyState: null,
   hasAnyWithoutFilters: false,
   summary: null,
+  summaries: [],
+  searchFields: [],
   currency: "INR",
   activeInvoice: null,
   isLoading: false,
@@ -78,6 +84,10 @@ export interface InvoiceListQuery {
   issue_to?: string;
   due_from?: string;
   due_to?: string;
+  // The invoice total, in minor units — the unit the API uses everywhere, so a filter
+  // never has to guess between rupees and paise.
+  amount_min?: number;
+  amount_max?: number;
   sort_by?: string;
   sort_dir?: "ASC" | "DESC";
   page?: number;
@@ -90,6 +100,12 @@ export interface InvoiceListResult {
   emptyState: ListEmptyState | null;
   hasAnyWithoutFilters: boolean;
   summary: InvoiceSummary | null;
+  // One row per currency the matched invoices are in. This is what the cards read:
+  // adding two currencies together would be meaningless, so they are never merged.
+  summaries: InvoiceSummary[];
+  // Exactly which fields the server's one search box covers, so the input can say so
+  // rather than implying it searches everything.
+  searchFields: string[];
   currency: string;
 }
 
@@ -108,6 +124,8 @@ export const reqToGetInvoices = createAsyncThunk<
       emptyState: mapEmptyStateFromApi(meta.empty_state),
       hasAnyWithoutFilters: meta.has_any_without_filters === true,
       summary: meta.summary ? mapInvoiceSummaryFromApi(meta.summary) : null,
+      summaries: mapInvoiceSummariesFromApi(meta.summary_by_currency),
+      searchFields: Array.isArray(meta.search_fields) ? (meta.search_fields as string[]) : [],
       currency: meta.currency ?? "INR",
     };
     onSuccess?.(result);
@@ -288,6 +306,104 @@ export const reqToRecordInvoicePayment = createAsyncThunk<
   }
 });
 
+// ─── BI-A1's duplicate ───────────────────────────────────────────────────────
+
+// Answers the new draft, so the caller can navigate straight to it. The copy is
+// unnumbered and dated today: the server recomputes its lines and tax rather
+// than copying last year's figures.
+export const reqToDuplicateInvoice = createAsyncThunk<
+  InvoiceDetail,
+  Partial<ThunkArg<{ id: string }, InvoiceDetail>>,
+  { rejectValue: { message: string } }
+>("invoices/duplicate", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(`${path(String(data?.id))}/duplicate`, {});
+    const result = mapInvoiceDetailFromApi(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't duplicate that invoice") });
+  }
+});
+
+// ─── BI-A3's bulk actions ────────────────────────────────────────────────────
+
+// Either the ids that were ticked, or everything matching the current filters
+// with the count the screen last showed. The server re-counts and refuses with
+// 409 COUNT_CHANGED if the list moved, so a bulk action can never hit a
+// different set than the one the user was looking at.
+export interface InvoiceBulkSelection {
+  ids?: string[];
+  scope?: "ids" | "all_matching";
+  filters?: Record<string, unknown>;
+  expectedCount?: number;
+}
+
+export interface InvoiceBulkRow {
+  id: string;
+  number: string | null;
+  ok: boolean;
+  code?: string;
+  // Why this invoice was left alone. Shown per row: a selection of forty where
+  // four could not move is a success with four refusals, not a failure.
+  reason?: string;
+}
+
+export interface InvoiceBulkResult {
+  action: string;
+  total: number;
+  succeeded: number;
+  refused: number;
+  results: InvoiceBulkRow[];
+}
+
+const bulkBody = (selection: InvoiceBulkSelection) => ({
+  ...(selection.scope === "all_matching"
+    ? { scope: "all_matching", filters: selection.filters ?? {}, expected_count: selection.expectedCount }
+    : { scope: "ids", ids: (selection.ids ?? []).map(Number) }),
+});
+
+const mapBulkResult = (raw: any = {}): InvoiceBulkResult => ({
+  action: String(raw.action ?? ""),
+  total: Number(raw.total ?? 0),
+  succeeded: Number(raw.succeeded ?? 0),
+  refused: Number(raw.refused ?? 0),
+  results: Array.isArray(raw.results)
+    ? raw.results.map((row: any) => ({
+        id: String(row.id ?? ""),
+        number: row.number ?? null,
+        ok: row.ok === true,
+        code: row.code ?? undefined,
+        reason: row.reason ?? undefined,
+      }))
+    : [],
+});
+
+export type InvoiceBulkAction =
+  | { action: "email" }
+  | { action: "status_update"; status: "overdue" | "void"; reason?: string }
+  | { action: "delete_drafts" };
+
+export const reqToBulkInvoiceAction = createAsyncThunk<
+  InvoiceBulkResult,
+  Partial<ThunkArg<{ selection: InvoiceBulkSelection; action: InvoiceBulkAction }, InvoiceBulkResult>>,
+  { rejectValue: { message: string } }
+>("invoices/bulk", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(`${apiRoutes.invoices}/bulk`, {
+      ...bulkBody(data!.selection),
+      ...data!.action,
+    });
+    const result = mapBulkResult(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't complete that bulk action") });
+  }
+});
+
 // ─── BI-C7's attachments ─────────────────────────────────────────────────────
 
 // The lead-attachment thunks, scoped to an invoice: same upload, list, download
@@ -361,6 +477,67 @@ export const openInvoicePdf = async (
   open(response.data.data.url);
 };
 
+// BI-A1's Print. The same signed PDF the download button asks for, opened in a
+// new tab so the browser's own viewer and its print dialog take over: there is
+// no second print pipeline, and nothing here duplicates `openInvoicePdf`'s logic.
+export const printInvoicePdf = (invoiceId: string) =>
+  openInvoicePdf(invoiceId, (url) => window.open(url, "_blank", "noopener,noreferrer"));
+
+// A failed request on a blob route answers the usual JSON envelope, but axios has
+// already read it as a Blob, so the message would otherwise be lost and the
+// caller would show "something went wrong" for a refusal that said exactly why.
+// Read back as text and re-thrown in the shape `invoiceErrorMessage` expects.
+const rethrowBlobError = async (error: any): Promise<never> => {
+  const body = error?.response?.data;
+  if (body instanceof Blob && body.type.includes("json")) {
+    try {
+      error.response.data = JSON.parse(await body.text());
+    } catch {
+      // Not JSON after all; leave the original error alone.
+    }
+  }
+  throw error;
+};
+
+// BI-A1's "convert to receipt". Unlike the invoice PDF this is not a stored file
+// and so has no signed link: the server draws it per request and answers the
+// bytes, which are turned into a blob URL and opened for viewing or printing.
+export const openInvoiceReceipt = async (invoiceId: string) => {
+  const response = await Axios.get(`${path(invoiceId)}/receipt`, { responseType: "blob" }).catch(
+    rethrowBlobError,
+  );
+  const url = URL.createObjectURL(response.data as Blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  // The tab has the bytes once it has loaded them; holding the URL longer would
+  // pin the whole PDF in memory for as long as the page lives.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+};
+
+// BI-A3's export, and the way bulk Print is served. One request that answers a
+// file, rather than opening N tabs: a popup blocker stops the second of those,
+// and twenty print dialogs is not a usable screen.
+export const downloadInvoiceBulkExport = async (
+  selection: InvoiceBulkSelection,
+  format: "zip" | "csv",
+) => {
+  const response = await Axios.post(
+    `${apiRoutes.invoices}/bulk`,
+    { ...bulkBody(selection), action: "export", format },
+    { responseType: "blob" },
+  ).catch(rethrowBlobError);
+  const url = URL.createObjectURL(response.data as Blob);
+  const link = document.createElement("a");
+  link.href = url;
+  // Named here rather than read from Content-Disposition: the header is not
+  // exposed to JS across origins unless the API opts in, and a wrong-looking
+  // filename is worse than a predictable one.
+  link.download = `invoices-${new Date().toISOString().slice(0, 10)}.${format}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+};
+
 export const openInvoiceAttachment = async (
   invoiceId: string,
   attachmentId: string,
@@ -396,6 +573,8 @@ const invoicesSlice = createSlice({
       state.emptyState = action.payload.emptyState;
       state.hasAnyWithoutFilters = action.payload.hasAnyWithoutFilters;
       state.summary = action.payload.summary;
+      state.summaries = action.payload.summaries;
+      state.searchFields = action.payload.searchFields;
       state.currency = action.payload.currency;
     });
     builder.addCase(reqToGetInvoices.rejected, (state, action) => {

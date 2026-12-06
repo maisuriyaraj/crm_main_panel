@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { Axios } from "@/lib/axios";
 import { apiRoutes } from "@/lib/constants";
+import type { CampaignDraft } from "@/lib/ads/campaign-drafts";
 
 // Meta and Google ad account connections. No token ever reaches the browser: the API
 // answers only what a connection is and which accounts it can reach.
@@ -262,6 +263,13 @@ interface AdIntegrationsState {
     tableLoading: boolean;
     tableError: string | null;
     togglingId: string | null;
+    // Which campaign is waiting on the platform for a change or an archive, and
+    // which is being copied. Kept apart from `togglingId` so one row's spinner
+    // never appears on another's, and apart from each other because a copy does
+    // not involve a platform at all.
+    editingId: string | null;
+    archivingId: string | null;
+    duplicatingId: string | null;
     error: string | null;
 }
 
@@ -281,6 +289,9 @@ const initialState: AdIntegrationsState = {
     tableLoading: false,
     tableError: null,
     togglingId: null,
+    editingId: null,
+    archivingId: null,
+    duplicatingId: null,
     error: null,
 };
 
@@ -456,6 +467,8 @@ export interface AdCampaignTableQuery {
     accountId?: string;
     status?: string;
     search?: string;
+    // This product's own campaign ids, comma separated.
+    ids?: string;
     page?: number;
     perPage?: number;
     sortBy?: string;
@@ -472,6 +485,10 @@ export const adCampaignTableParams = (query: AdCampaignTableQuery): Record<strin
         account_id: query.accountId,
         status: query.status,
         search: query.search,
+        // Particular campaigns by their own ids, comma separated. It is how a
+        // screen lands on one exact campaign — a just-published one, say —
+        // instead of searching for its name, which two campaigns can share.
+        ids: query.ids,
         page: query.page ? String(query.page) : undefined,
         per_page: query.perPage ? String(query.perPage) : undefined,
         sort_by: query.sortBy,
@@ -537,6 +554,114 @@ export const reqToToggleAdCampaign = createAsyncThunk<
         } catch (error) {
             onFailure?.(error);
             return rejectWithValue(rejectMessage(error, "The platform didn't confirm the change, so nothing was changed."));
+        }
+    },
+);
+
+// ─── Editing, archiving and duplicating a live campaign (AD-T5) ─────────────
+//
+// Edit and archive are the same kind of call as the toggle: they change a campaign
+// that already exists at Meta or Google, and they answer only once the platform has
+// confirmed. So a screen waits for them rather than changing a row and correcting
+// itself afterwards. Duplicate is the odd one out: it calls no platform at all and
+// only makes a new draft here.
+//
+// All three answer the campaign in the wizard's own shape (`CampaignDraft`), not the
+// table row's, so a row is never patched wholesale from one of these answers.
+
+export interface AdCampaignEditBody {
+    name?: string;
+    budget_basis?: "daily" | "lifetime";
+    budget_daily_minor?: number | null;
+    budget_lifetime_minor?: number | null;
+    schedule_starts_at?: string;
+    // Sent as null, the end date is cleared, which is the only way to turn a dated
+    // run into an open-ended one. Left out, it is unchanged.
+    schedule_ends_at?: string | null;
+}
+
+export interface AdCampaignEditResult {
+    campaign: CampaignDraft;
+    changed: string[];
+    provider_status: string | null;
+    provider_effective_status: string | null;
+    provider_name: string | null;
+}
+
+export const reqToEditAdCampaign = createAsyncThunk<
+    AdCampaignEditResult,
+    ThunkArg<{ id: string; body: AdCampaignEditBody }, AdCampaignEditResult>,
+    Rejection
+>(
+    "adIntegrations/reqToEditAdCampaign",
+    async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+        try {
+            const url = `${apiRoutes.adCampaignsCombined}/${data.id}`;
+            const result = (await Axios.patch(url, data.body)).data.data as AdCampaignEditResult;
+            onSuccess?.(result);
+            return result;
+        } catch (error) {
+            onFailure?.(error);
+            return rejectWithValue(rejectMessage(error, "The platform didn't confirm the change, so nothing was changed."));
+        }
+    },
+);
+
+export interface AdCampaignArchiveResult {
+    campaign: CampaignDraft;
+    // False when the campaign was already retired: no platform was called.
+    changed: boolean;
+    provider_status: string | null;
+    provider_effective_status: string | null;
+}
+
+// Retiring a campaign at the platform. Neither Meta nor Google can undo this, which
+// is why the API insists on a real boolean `confirm: true` rather than accepting the
+// request on its own.
+export const reqToArchiveAdCampaign = createAsyncThunk<
+    AdCampaignArchiveResult,
+    ThunkArg<{ id: string }, AdCampaignArchiveResult>,
+    Rejection
+>(
+    "adIntegrations/reqToArchiveAdCampaign",
+    async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+        try {
+            const url = `${apiRoutes.adCampaignsCombined}/${data.id}/archive`;
+            const result = (await Axios.post(url, { confirm: true })).data.data as AdCampaignArchiveResult;
+            onSuccess?.(result);
+            return result;
+        } catch (error) {
+            onFailure?.(error);
+            return rejectWithValue(rejectMessage(error, "The platform didn't confirm it, so the campaign was not archived."));
+        }
+    },
+);
+
+export interface AdCampaignDuplicateResult {
+    campaign: CampaignDraft;
+    copied_from: string;
+    ad_sets_copied: number;
+    note: string | null;
+}
+
+// Copying a campaign into a new DRAFT. No platform is called, so this is the one
+// action here that is finished the moment it answers. The copy costs nobody
+// anything until somebody publishes it from the wizard.
+export const reqToDuplicateAdCampaign = createAsyncThunk<
+    AdCampaignDuplicateResult,
+    ThunkArg<{ id: string; name?: string }, AdCampaignDuplicateResult>,
+    Rejection
+>(
+    "adIntegrations/reqToDuplicateAdCampaign",
+    async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
+        try {
+            const url = `${apiRoutes.adCampaignsCombined}/${data.id}/duplicate`;
+            const result = (await Axios.post(url, data.name ? { name: data.name } : {})).data.data as AdCampaignDuplicateResult;
+            onSuccess?.(result);
+            return result;
+        } catch (error) {
+            onFailure?.(error);
+            return rejectWithValue(rejectMessage(error, "Couldn't copy this campaign"));
         }
     },
 );
@@ -669,6 +794,57 @@ const adIntegrationsSlice = createSlice({
             row.toggle = action.payload.campaign.toggle;
             row.error = action.payload.campaign.error;
         });
+        // Edit and archive answer the campaign in the wizard's shape, which has no
+        // badge, no switch state and no figures. So only the fields that really
+        // overlap are patched, and anything badge-shaped is left to the refetch the
+        // screen asks for — a half-translated row would be worse than a stale one.
+        builder.addCase(reqToEditAdCampaign.pending, (state, action) => {
+            state.editingId = action.meta.arg.data.id;
+        });
+        builder.addCase(reqToEditAdCampaign.fulfilled, (state, action) => {
+            state.editingId = null;
+            const confirmed = action.payload.campaign;
+            const row = state.table?.rows.find((entry) => entry.id === confirmed.id);
+            if (!row) return;
+            row.name = confirmed.name;
+            row.budget_basis = confirmed.budget.basis;
+            row.budget_daily_minor = confirmed.budget.budget_daily_minor;
+            row.budget_lifetime_minor = confirmed.budget.budget_lifetime_minor;
+            // The change went through, so whatever the row was complaining about
+            // before is over — which is what the API stored too.
+            row.error = null;
+        });
+        builder.addCase(reqToEditAdCampaign.rejected, (state) => {
+            // The platform refused, so nothing here moves. The row keeps the
+            // budget and the name the platform last confirmed.
+            state.editingId = null;
+        });
+
+        builder.addCase(reqToArchiveAdCampaign.pending, (state, action) => {
+            state.archivingId = action.meta.arg.data.id;
+        });
+        builder.addCase(reqToArchiveAdCampaign.fulfilled, (state) => {
+            // Deliberately no row patch: "archived" has to become the Ended badge
+            // and a disabled switch, and only the table route works that out. The
+            // screen refetches, so the row changes once, to what the API says.
+            state.archivingId = null;
+        });
+        builder.addCase(reqToArchiveAdCampaign.rejected, (state) => {
+            state.archivingId = null;
+        });
+
+        // A copy is a new draft, so no row in this table changes at all: the table
+        // never lists drafts.
+        builder.addCase(reqToDuplicateAdCampaign.pending, (state, action) => {
+            state.duplicatingId = action.meta.arg.data.id;
+        });
+        builder.addCase(reqToDuplicateAdCampaign.fulfilled, (state) => {
+            state.duplicatingId = null;
+        });
+        builder.addCase(reqToDuplicateAdCampaign.rejected, (state) => {
+            state.duplicatingId = null;
+        });
+
         builder.addCase(reqToToggleAdCampaign.rejected, (state) => {
             // Nothing was changed at the platform, so nothing changes here. The
             // screen shows the reason and the switch stays where it was.

@@ -43,6 +43,9 @@
   /* Usage and limit states: ok (success), nearing a limit (warning). */
   --color-success: var(--success);
   --color-warning: var(--warning);
+  /* A client has opened an invoice. Purple because the SRS names that colour, and
+     because it must read as neither good nor bad: a read invoice is still unpaid. */
+  --color-viewed: var(--viewed);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -109,6 +112,7 @@
   --cyan: oklch(0.70 0.12 160);
   --success: oklch(0.72 0.19 145);
   --warning: oklch(0.77 0.16 75);
+  --viewed: oklch(0.62 0.17 300);
   --shadow-primary: 0 16px 40px -16px color-mix(in oklab, var(--primary) 52%, transparent);
   --shadow-panel: 0 30px 80px -32px oklch(0.25 0.08 135 / 28%);
 }
@@ -153,6 +157,7 @@
   --cyan: oklch(0.76 0.14 160);
   --success: oklch(0.76 0.18 145);
   --warning: oklch(0.82 0.15 80);
+  --viewed: oklch(0.72 0.16 300);
   --shadow-primary: 0 16px 40px -16px color-mix(in oklab, var(--primary) 65%, transparent);
   --shadow-panel: 0 30px 80px -32px oklch(0.04 0.02 135 / 70%);
 }

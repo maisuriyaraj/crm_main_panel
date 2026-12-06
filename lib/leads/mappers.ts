@@ -16,6 +16,9 @@ import type {
   LeadActivityType,
   LeadBoard,
   LeadBoardColumn,
+  LeadCalendar,
+  LeadCalendarBasis,
+  LeadCalendarDay,
   LeadCallStatus,
   LeadCustomFieldDefinition,
   LeadCustomFieldType,
@@ -347,4 +350,26 @@ export const mapLeadBoardFromApi = (raw: any): LeadBoard => ({
   columns: (raw?.columns ?? []).map(mapLeadBoardColumnFromApi),
   totalMatching: Number(raw?.total_matching ?? 0),
   perPage: Number(raw?.per_page ?? 10),
+});
+
+// The calendar as the API answers it: every day of the window, empty ones
+// included, each with its own count and its own handful of cards. The days are
+// already cut in the organization's time zone, so the date strings are used as
+// they arrive and never re-parsed into a local Date for grouping.
+export const mapLeadCalendarDayFromApi = (raw: any): LeadCalendarDay => ({
+  date: String(raw?.date ?? ""),
+  count: Number(raw?.count ?? 0),
+  leads: (raw?.leads ?? []).map(mapLeadFromApi),
+  hasMore: raw?.has_more === true,
+});
+
+export const mapLeadCalendarFromApi = (raw: any): LeadCalendar => ({
+  by: (raw?.by === "created_at" ? "created_at" : "next_followup_at") as LeadCalendarBasis,
+  from: String(raw?.from ?? ""),
+  to: String(raw?.to ?? ""),
+  totalMatching: Number(raw?.total_matching ?? 0),
+  perDay: raw?.per_day === undefined ? undefined : Number(raw.per_day),
+  countsComplete: raw?.counts_complete === undefined ? undefined : raw.counts_complete !== false,
+  timeZone: raw?.time_zone ?? undefined,
+  days: (raw?.days ?? []).map(mapLeadCalendarDayFromApi),
 });

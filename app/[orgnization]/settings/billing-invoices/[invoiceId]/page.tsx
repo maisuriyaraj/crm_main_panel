@@ -7,10 +7,13 @@ import {
   ArrowLeft,
   Ban,
   CircleAlert,
+  Copy,
   Download,
   Hash,
   Loader2,
   Pencil,
+  Printer,
+  ReceiptText,
   Send,
   Stamp,
   Trash2,
@@ -24,9 +27,12 @@ import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
 import {
   clearActiveInvoice,
   openInvoicePdf,
+  openInvoiceReceipt,
+  printInvoicePdf,
   reqToApproveInvoice,
   reqToAssignInvoiceNumber,
   reqToDeleteInvoice,
+  reqToDuplicateInvoice,
   reqToGetInvoice,
   reqToRecordInvoicePayment,
   reqToSubmitInvoice,
@@ -48,13 +54,13 @@ import {
 } from "@/lib/invoices/types";
 import { PRODUCT_UNIT_SHORT } from "@/lib/products/types";
 import { addressLines } from "@/lib/clients/types";
-import { buildOrgRoute, invoiceEditRoute, pageRoutes } from "@/lib/constants";
+import { buildOrgRoute, invoiceDetailRoute, invoiceEditRoute, pageRoutes } from "@/lib/constants";
 
 import { NoAccess } from "@/components/auth/no-access";
 import { CreditLimitWarning } from "@/components/billing/credit-limit-warning";
 import { InvoiceAttachments } from "@/components/billing/invoice-attachments";
 import { InvoicePaymentDialog } from "@/components/billing/invoice-payment-dialog";
-import { InvoiceStatusBadge } from "@/components/billing/invoice-status-badge";
+import { InvoiceStatusBadge, PartlyPaidNote, ViewedBadge } from "@/components/billing/invoice-status-badge";
 import { InvoiceTotals } from "@/components/billing/invoice-totals";
 import { InvoiceVersionHistory } from "@/components/billing/invoice-version-history";
 import { InvoiceVoidDialog } from "@/components/billing/invoice-void-dialog";
@@ -110,6 +116,8 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
   const [voidOpen, setVoidOpen] = useState(false);
   const [overLimit, setOverLimit] = useState<{ refusal: CreditLimitRefusal; action: "submit" | "approve" } | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [receipting, setReceipting] = useState(false);
 
   useEffect(() => {
     if (invoiceId) dispatch(reqToGetInvoice({ data: { id: invoiceId } }));
@@ -155,6 +163,7 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
   const canVoid = can("invoices.void");
   const canDelete = can("invoices.delete");
   const canRecordPayment = can("invoices.record_payment");
+  const canCreate = can("invoices.create");
 
   const late = invoice.status === "overdue" ? daysOverdue(invoice.dueDate) : 0;
 
@@ -255,6 +264,45 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
     }
   };
 
+  // Opens the same signed PDF in a tab and lets the browser print it.
+  const printPdf = async () => {
+    setPrinting(true);
+    try {
+      await printInvoicePdf(invoice.id);
+    } catch (failure) {
+      notify(invoiceErrorMessage(failure, "The PDF couldn't be opened for printing"), { type: "error" });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const openReceipt = async () => {
+    setReceipting(true);
+    try {
+      await openInvoiceReceipt(invoice.id);
+    } catch (failure) {
+      notify(invoiceErrorMessage(failure, "The receipt couldn't be opened"), { type: "error" });
+    } finally {
+      setReceipting(false);
+    }
+  };
+
+  // The copy is a new unnumbered draft, so the only useful next step is to open
+  // it: staying here would leave the user looking at the invoice they copied.
+  const duplicate = () => {
+    dispatch(
+      reqToDuplicateInvoice({
+        data: { id: invoice.id },
+        onSuccess: (copy: InvoiceDetail) => {
+          notify("A new draft has been created from this invoice.", { type: "success" });
+          router.push(buildOrgRoute(orgSlug, invoiceDetailRoute(copy.id)));
+        },
+        onFailure: (failure: any) =>
+          notify(invoiceErrorMessage(failure, "Couldn't duplicate that invoice"), { type: "error" }),
+      }),
+    );
+  };
+
   const blocking = invoice.warnings.filter((warning) => warning.blocking);
 
   return (
@@ -265,10 +313,16 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold">{invoice.invoiceNumber ?? "Draft invoice"}</h1>
             <InvoiceStatusBadge status={invoice.status} />
+            <ViewedBadge invoice={invoice} />
             {invoice.version > 1 && (
               <span className="text-xs text-muted-foreground">Revision {invoice.version}</span>
             )}
           </div>
+          {/* The badge here shows the stored status, so a part-paid invoice reads
+              "Sent" or "Overdue" — both true, but neither says money has come in.
+              The list says so beside the total; without this the detail screen was
+              the one place that didn't. */}
+          <PartlyPaidNote invoice={invoice} className="mt-1" />
           <p className="text-sm text-muted-foreground">
             {invoice.client ? (
               <>
@@ -307,12 +361,47 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
             </Button>
           )}
 
+          {/* The same signed PDF, opened in a tab for the browser's print dialog.
+              No separate print pipeline exists or is needed. */}
+          {invoice.actions.downloadPdf && (
+            <Button variant="outline" onClick={printPdf} disabled={printing}>
+              {printing ? (
+                <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
+              ) : (
+                <Printer className="mr-2 size-4" aria-hidden />
+              )}
+              Print
+            </Button>
+          )}
+
+          {/* Only a paid invoice has a receipt. Drawn per request, so there is no
+              signed link and nothing stored. */}
+          {invoice.actions.convertToReceipt && (
+            <Button variant="outline" onClick={openReceipt} disabled={receipting}>
+              {receipting ? (
+                <Loader2 className="mr-2 size-4 animate-spin" aria-hidden />
+              ) : (
+                <ReceiptText className="mr-2 size-4" aria-hidden />
+              )}
+              Convert to receipt
+            </Button>
+          )}
+
           {canUpdate && invoice.actions.edit && (
             <Button variant="outline" asChild>
               <Link href={buildOrgRoute(orgSlug, invoiceEditRoute(invoice.id))}>
                 <Pencil className="mr-2 size-4" aria-hidden />
                 Edit
               </Link>
+            </Button>
+          )}
+
+          {/* Creating an invoice, so it needs `invoices.create` rather than update.
+              Navigates to the new draft, which is the only way to see it. */}
+          {canCreate && invoice.actions.duplicate && (
+            <Button variant="outline" onClick={duplicate} disabled={isActing}>
+              <Copy className="mr-2 size-4" aria-hidden />
+              Duplicate
             </Button>
           )}
 

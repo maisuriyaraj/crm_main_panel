@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ServerList, type ServerListColumn } from "@/components/shared/server-list";
 import { Truncated } from "@/components/shared/field-help";
 import { AdCampaignToggle } from "@/components/ads/campaign-toggle";
+import { AdCampaignRowActions } from "@/components/ads/campaign-row-actions";
 import { AdBudgetBar } from "@/components/ads/budget-bar";
 
 // The campaigns table itself: every column the Campaigns tab shows, on the one
@@ -106,6 +107,9 @@ interface CampaignsTableProps {
   onClearFilters: () => void;
   toolbarStart?: ReactNode;
   toolbarEnd?: ReactNode;
+  // Called once a platform has confirmed an edit or an archive, so the table is
+  // read back rather than patched from a shape that does not carry a badge.
+  onRowChanged: () => void;
 }
 
 export function AdCampaignsTable({
@@ -127,8 +131,25 @@ export function AdCampaignsTable({
   onClearFilters,
   toolbarStart,
   toolbarEnd,
+  onRowChanged,
 }: CampaignsTableProps) {
   const rows = table?.rows ?? [];
+
+  // Edit, Duplicate and Archive, last in the row and never in the column chooser:
+  // they are not a figure anybody would want to hide, and every row here is a
+  // campaign the platform already has, so all three always apply.
+  const trailing = useMemo<ServerListColumn<AdCampaignRow>[]>(
+    () => [
+      {
+        key: "actions",
+        header: <span className="sr-only">Actions</span>,
+        label: "Actions",
+        className: "w-12",
+        render: (row) => <AdCampaignRowActions row={row} canManage={canManage} onChanged={onRowChanged} />,
+      },
+    ],
+    [canManage, onRowChanged],
+  );
 
   const columns = useMemo<ServerListColumn<AdCampaignRow>[]>(() => {
     const money = (minor: number | null, row: AdCampaignRow) => formatMoneyMinor(minor, row.currency);
@@ -246,6 +267,7 @@ export function AdCampaignsTable({
       rows={rows}
       getRowId={(row) => row.id}
       columns={columns}
+      trailing={trailing}
       isLoading={isLoading}
       pagination={mapPaginationFromApi(table?.pagination)}
       page={page}

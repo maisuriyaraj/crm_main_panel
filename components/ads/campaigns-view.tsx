@@ -45,7 +45,7 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
   const canRefresh = canAll(["ads.manage", "organization.settings.manage"]);
   const canManage = can("ads.manage");
   const { table, tableLoading, tableError, platformStates } = useAppSelector((state) => state.adIntegrations);
-  const { platform, range, search, page: urlPage, setPage: setUrlPage } = useAdManagerQuery();
+  const { platform, range, search, ids, clearIds, page: urlPage, setPage: setUrlPage } = useAdManagerQuery();
 
   // Both filters belong to one platform: an ad account id means nothing to
   // another platform, and a status is the platform's own word, so Google's
@@ -80,9 +80,15 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
     [scope, combined, range.from, range.to, accountId, status, search],
   );
 
+  // Landing on particular campaigns is kept out of `filters` on purpose. Those
+  // go to the list hook, which is what a saved view would store, and "the one
+  // campaign I was sent to" is never a view worth keeping. It is sent with the
+  // fetch and the export instead, which is where it actually has to match.
+  const chosenIds = ids || undefined;
+
   // The date range is always set, so it does not count as narrowing the list:
-  // only a platform, an account, a status or a search does.
-  const hasFilters = !!(scope || filters.account_id || filters.status || filters.search);
+  // only a platform, an account, a status, a search or a list of ids does.
+  const hasFilters = !!(scope || filters.account_id || filters.status || filters.search || chosenIds);
 
   const applyFilters = useCallback((next: Record<string, string>) => {
     setChosen((current) => ({
@@ -126,6 +132,7 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
           accountId: filters.account_id,
           status: filters.status,
           search: filters.search,
+          ids: chosenIds,
           page,
           perPage: list.perPage,
           sortBy: list.sort.sortBy,
@@ -133,7 +140,7 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
         },
       }),
     );
-  }, [dispatch, scope, range.from, range.to, filters.account_id, filters.status, filters.search, page, list.perPage, list.sort.sortBy, list.sort.sortDir]);
+  }, [dispatch, scope, range.from, range.to, filters.account_id, filters.status, filters.search, chosenIds, page, list.perPage, list.sort.sortBy, list.sort.sortDir]);
 
   useEffect(() => {
     load();
@@ -177,6 +184,9 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
 
   const clearFilters = () => {
     setChosen({ platform, accountId: ALL, status: ALL });
+    // Landing on one campaign is a filter like any other, so Clear filters has to
+    // undo it too — otherwise the table would keep showing one row and look broken.
+    clearIds();
     setPage(1);
   };
 
@@ -360,6 +370,7 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
           onColumnsReset={list.resetColumns}
           hasFilters={hasFilters}
           onClearFilters={clearFilters}
+          onRowChanged={load}
           toolbarStart={
             <div className="flex flex-wrap items-end gap-3">
               {!combined && accountOptions.length > 1 && (
@@ -403,6 +414,19 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
                   Showing campaigns matching &ldquo;{search}&rdquo;.
                 </p>
               )}
+              {/* Arrived from a link that points at particular campaigns — a
+                  just-published one, say. Said plainly and with a way out, so a
+                  table showing one row never looks like a table that lost the
+                  rest. */}
+              {ids && (
+                <p className="flex flex-wrap items-center gap-2 pb-2 text-xs text-muted-foreground">
+                  Showing only the {ids.split(",").filter(Boolean).length === 1 ? "campaign" : "campaigns"} you
+                  came here for.
+                  <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={clearIds}>
+                    Show all campaigns
+                  </Button>
+                </p>
+              )}
             </div>
           }
           toolbarEnd={
@@ -418,9 +442,12 @@ export function AdCampaignsView({ platforms }: { platforms: { provider: AdProvid
                   accountId: filters.account_id,
                   status: filters.status,
                   search: filters.search,
+                  ids: chosenIds,
                   sortBy: list.sort.sortBy,
                   sortDir: list.sort.sortDir,
                 }),
+                // Ticked rows are the more deliberate choice, so they override
+                // the ids the screen was opened with.
                 ...exportSelectionParams(list.selection),
               }}
               fileName="campaigns"

@@ -15,6 +15,7 @@ import type {
   InvoiceOutcome,
   InvoicePayment,
   InvoiceRow,
+  InvoiceDisplayStatus,
   InvoiceStatus,
   InvoiceSummary,
   InvoiceTax,
@@ -184,6 +185,8 @@ const mapInvoiceBase = (raw: Row = {}): Invoice => ({
   approvedAt: text(raw.approved_at),
   sentAt: text(raw.sent_at),
   lastEmailedAt: text(raw.last_emailed_at),
+  viewedAt: text(raw.viewed_at),
+  viewed: raw.viewed === true,
   paidAt: text(raw.paid_at),
   voidedAt: text(raw.voided_at),
   voidReason: text(raw.void_reason),
@@ -198,6 +201,12 @@ const mapInvoiceBase = (raw: Row = {}): Invoice => ({
 
 export const mapInvoiceRowFromApi = (raw: Row = {}): InvoiceRow => ({
   ...mapInvoiceBase(raw),
+  // On a list row the server sends the display status, which may be `partial` —
+  // worked out from the balance on every read, so it cannot drift from the payments.
+  // The stored column comes alongside for anything reasoning about the lifecycle.
+  // An older server that sends neither falls back to the base status.
+  status: (raw.status as InvoiceDisplayStatus) ?? "draft",
+  statusStored: (raw.status_stored as InvoiceStatus) ?? (raw.status as InvoiceStatus) ?? "draft",
   client: raw.client?.id
     ? {
         id: String(raw.client.id),
@@ -254,6 +263,8 @@ export const mapInvoiceDetailFromApi = (raw: Row = {}): InvoiceDetail => {
       void: raw.actions?.void === true,
       downloadPdf: raw.actions?.download_pdf === true,
       attachFiles: raw.actions?.attach_files === true,
+      duplicate: raw.actions?.duplicate === true,
+      convertToReceipt: raw.actions?.convert_to_receipt === true,
     },
     creditNotesAvailable: raw.credit_notes_available === true,
     paymentGatewayAvailable: raw.payment_gateway_available === true,
@@ -269,6 +280,7 @@ export const mapInvoiceSummaryFromApi = (raw: Row = {}): InvoiceSummary => {
     paidMinor: num(raw.paid_minor),
     pendingMinor: num(raw.pending_minor),
     overdueMinor: num(raw.overdue_minor),
+    partialMinor: num(raw.partial_minor),
     draftMinor: num(raw.draft_minor),
     counts: {
       total: num(counts.total),
@@ -277,10 +289,17 @@ export const mapInvoiceSummaryFromApi = (raw: Row = {}): InvoiceSummary => {
       sent: num(counts.sent),
       paid: num(counts.paid),
       overdue: num(counts.overdue),
+      partial: num(counts.partial),
       void: num(counts.void),
     },
   };
 };
+
+// Every currency the filtered invoices are in, each with its own totals. The server
+// groups them and never adds across them, so the screen draws one set of cards per
+// row rather than one set for the list.
+export const mapInvoiceSummariesFromApi = (raw: unknown): InvoiceSummary[] =>
+  (Array.isArray(raw) ? raw : []).map((row) => mapInvoiceSummaryFromApi(row as Row));
 
 // ─── A saved invoice's own figures ───────────────────────────────────────────
 

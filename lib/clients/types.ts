@@ -238,6 +238,49 @@ export const formatMinor = (minor: number | null | undefined, currency: string):
   }).format(minor / 100);
 };
 
+// The short form for a summary card, where the figure has to be read at a glance and
+// the exact paise do not matter: ₹52.30 L, ₹1.20 Cr. Indian money is grouped in lakh
+// and crore, so a number shortened as "₹5.2M" is not how anybody here reads it.
+//
+// Rupees only. Every other currency keeps its own international shortening (K, M, B)
+// through Intl's own compact notation, because lakh and crore are not units those
+// currencies are counted in.
+//
+// Use this on cards and the full `formatMinor` in tables: a table is read to find an
+// exact amount, and a rounded one there would be wrong rather than merely brief.
+const INR_SHORT_STEPS = [
+  { at: 10000000, suffix: "Cr" },
+  { at: 100000, suffix: "L" },
+  { at: 1000, suffix: "K" },
+] as const;
+
+export const formatMinorShort = (minor: number | null | undefined, currency: string): string => {
+  if (minor === null || minor === undefined) return "—";
+  const major = minor / 100;
+
+  if (currency !== "INR") {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency,
+      notation: "compact",
+      maximumFractionDigits: 1,
+    }).format(major);
+  }
+
+  const size = Math.abs(major);
+  const step = INR_SHORT_STEPS.find((candidate) => size >= candidate.at);
+  // Under a thousand there is nothing to shorten, so it is shown in full and still
+  // reads correctly beside the shortened cards next to it.
+  if (!step) return formatMinor(minor, currency);
+
+  const scaled = major / step.at;
+  const text = new Intl.NumberFormat("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(scaled);
+  return `₹${text} ${step.suffix}`;
+};
+
 // What a credit limit says in words. The three cases read very differently and
 // must not be flattened into one.
 export const creditLimitLabel = (minor: number | null, currency: string): string => {
