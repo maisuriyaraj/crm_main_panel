@@ -26,6 +26,7 @@ import {
   reqToGetLeadBoardColumn,
   reqToGetLeadChannels,
   reqToGetLeadCustomFields,
+  reqToGetLeadCampaignOptions,
   reqToGetLeadFilterFields,
   reqToGetLeadNotes,
   reqToGetLeadSources,
@@ -234,6 +235,7 @@ function LeadsWorkspace() {
   const calendar = useAppSelector((state) => state.leads.calendar);
   const calendarLoading = useAppSelector((state) => state.leads.calendarLoading);
   const filterFields = useAppSelector((state) => state.leads.filterFields);
+  const filterCampaigns = useAppSelector((state) => state.leads.filterCampaigns);
   const statuses = useAppSelector((state) => state.leads.statuses);
   const statusesLoading = useAppSelector((state) => state.leads.statusesLoading);
   // The organization's own lists, read once here and handed to the form, the
@@ -489,6 +491,17 @@ function LeadsWorkspace() {
     dispatch(reqToGetLeadFilterFields({ data: null }));
   }, [dispatch]);
 
+  // The Campaign filter's options, read when the dialog is first opened rather
+  // than with the screen: most members never filter by campaign, and this is the
+  // only field whose choices are not already on this page. Only asked for by
+  // somebody who may read the Ad Manager at all — without that the request would
+  // come back refused and the picker would be empty either way.
+  const canSeeAds = can("ads.view");
+  useEffect(() => {
+    if (!filterDialogOpen || !canSeeAds || filterCampaigns.length) return;
+    dispatch(reqToGetLeadCampaignOptions({ data: null }));
+  }, [dispatch, filterDialogOpen, canSeeAds, filterCampaigns.length]);
+
   useEffect(() => {
     const timer = setTimeout(() => {
       setSearch(searchInput);
@@ -650,6 +663,22 @@ function LeadsWorkspace() {
     setSearch(term);
   }, []);
   useUrlParamOnce("search", applySearchTerm);
+
+  // Applies an advanced filter when another screen links here with
+  // ?filter=<json>, so a link can land on a genuinely filtered list rather than
+  // on a search box. The Ad Manager's lead attribution uses it to open the leads
+  // of one campaign, which is matched on the campaign's id — a name would match
+  // two campaigns that happen to share one. Anything unreadable is ignored by
+  // `treeFromQuery`, so a stale or hand-edited link shows the plain list instead
+  // of breaking the screen.
+  const applyUrlFilter = useCallback((raw: string) => {
+    const tree = treeFromQuery(raw);
+    if (!tree) return;
+    setAdvancedFilter(tree);
+    list.resetPaging();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useUrlParamOnce("filter", applyUrlFilter);
 
   // A list row does not carry the organization's own field values — only a
   // single-lead read does. So the form and the sheet both work from the lead
@@ -1115,8 +1144,9 @@ function LeadsWorkspace() {
       source: sources.map((entry) => ({ id: entry.id, name: entry.name })),
       channel: channels.map((entry) => ({ id: entry.id, name: entry.name })),
       assigned_to: owners.map((owner) => ({ id: owner.id, name: owner.fullName })),
+      ad_campaign: filterCampaigns,
     }),
-    [orderedStages, pipelines, sources, channels, owners],
+    [orderedStages, pipelines, sources, channels, owners, filterCampaigns],
   );
 
   const advancedCount = advancedFilter ? countConditions(advancedFilter) : 0;

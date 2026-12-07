@@ -58,6 +58,11 @@ export function AdManagerShell() {
 
   const tab = activeTab(pathname);
   const onCampaigns = tab?.key === "campaigns";
+  // The platform switcher and the date range belong to any tab that shows
+  // figures, not just the campaign table: the Analytics tab compares the same
+  // platforms over the same period and must read the one choice from the URL
+  // rather than keeping a second one of its own.
+  const showFigureControls = onCampaigns || tab?.key === "analytics";
   const adsOn = isFeatureOn(features, "ads_enabled");
 
   const options = useMemo(
@@ -77,10 +82,10 @@ export function AdManagerShell() {
   // asks for the platform states itself in that case. Asking for every platform
   // already answers it, so no second request is made then.
   useEffect(() => {
-    if (onCampaigns && adsOn && !platformStatesLoaded && platform !== "all") {
+    if (showFigureControls && adsOn && !platformStatesLoaded && platform !== "all") {
       dispatch(reqToGetAdPlatformStates({ data: null }));
     }
-  }, [dispatch, onCampaigns, adsOn, platformStatesLoaded, platform]);
+  }, [dispatch, showFigureControls, adsOn, platformStatesLoaded, platform]);
 
   // The box keeps what is being typed; the URL only gets the settled term, so
   // the list is not re-fetched on every keystroke.
@@ -173,7 +178,7 @@ export function AdManagerShell() {
 
       {/* The switcher and the date range belong to the figures, so they are
           shown where there are figures rather than above an empty tab. */}
-      {onCampaigns && (
+      {showFigureControls && (
         <div className="flex flex-wrap items-end justify-between gap-3">
           {/* Held back until the plan's flags have arrived: before that every
               platform would look as though it weren't sold. */}

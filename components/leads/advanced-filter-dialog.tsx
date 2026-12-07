@@ -51,12 +51,18 @@ import {
 
 // A value picker filled from one of the screen's own lists, because the API
 // describes a reference field by what it points at, not by its rows.
+// The API names a reference field by what it points at, with `_id` dropped, so
+// each key here has to be that name: `ad_campaign_id` arrives as `ad_campaign`.
 export interface ReferenceOptions {
   status: { id: string; name: string }[];
   pipeline: { id: string; name: string }[];
   source: { id: string; name: string }[];
   channel: { id: string; name: string }[];
   assigned_to: { id: string; name: string }[];
+  // Filtering leads by the ad campaign they came from. The Leads screen holds no
+  // campaign list of its own, so these are fetched when this dialog opens —
+  // without them the Campaign field would offer nothing to choose.
+  ad_campaign: { id: string; name: string }[];
 }
 
 interface AdvancedFilterDialogProps {

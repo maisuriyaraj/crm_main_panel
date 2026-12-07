@@ -71,6 +71,8 @@ interface LeadsState {
   // What the advanced filter builder may offer. Loaded once per screen.
   filterFields: FilterFieldCatalog | null;
   filterFieldsLoading: boolean;
+  // The Campaign picker's own options, fetched when the filter dialog opens.
+  filterCampaigns: { id: string; name: string }[];
 
   // The organization's boards, and the one the screen is showing. `statuses`
   // always holds that one pipeline's stages, never a mix.
@@ -130,6 +132,7 @@ const initialState: LeadsState = {
 
   filterFields: null,
   filterFieldsLoading: false,
+  filterCampaigns: [],
 
   // Without a starting value the pipeline selector reads `undefined.length`
   // on the first render, before the boards have been fetched.
@@ -596,6 +599,45 @@ export const reqToGetLeadFilterFields = createAsyncThunk<
 
       return rejectWithValue({
         message: error?.response?.data?.message || "Failed to load filter fields",
+      });
+    }
+  }
+);
+
+// The campaigns a lead can be filtered by, for the advanced filter's Campaign
+// picker. `ad_campaign_id` is a reference field, so the API describes it by what
+// it points at and leaves the rows to the screen — but the Leads screen holds no
+// campaign list of its own, which would leave that picker with nothing to
+// choose. Read here rather than through the Ad Manager's own campaign thunk, so
+// filtering leads never disturbs the campaign table that member may have open.
+//
+// Names only, and only when the dialog is opened: this is a label lookup, not a
+// report.
+export const reqToGetLeadCampaignOptions = createAsyncThunk<
+  { id: string; name: string }[],
+  any,
+  { rejectValue: { message: string } }
+>(
+  "leads/reqToGetLeadCampaignOptions",
+  async ({ data: _data, onSuccess, onFailure }, { rejectWithValue }) => {
+    try {
+      const response = await Axios.get(apiRoutes.adCampaignsCombined, { params: { limit: 100 } });
+      const rows = (response.data?.data ?? []) as { id: string; name: string | null; provider_name?: string }[];
+      const options = rows.map((row) => ({
+        id: String(row.id),
+        // A campaign with no name still has to be choosable, and the platform
+        // is worth showing because two platforms can hold a similar name.
+        name: [row.name ?? "Untitled campaign", row.provider_name].filter(Boolean).join(" · "),
+      }));
+
+      onSuccess?.(options);
+
+      return options;
+    } catch (error: any) {
+      onFailure?.(error);
+
+      return rejectWithValue({
+        message: error?.response?.data?.message || "Failed to load campaigns",
       });
     }
   }
@@ -1421,6 +1463,12 @@ const leadsSlice = createSlice({
     });
     builder.addCase(reqToGetLeadFilterFields.rejected, (state) => {
       state.filterFieldsLoading = false;
+    });
+
+    // A campaign list that could not be read leaves the picker empty rather
+    // than failing the dialog: every other filter still works without it.
+    builder.addCase(reqToGetLeadCampaignOptions.fulfilled, (state, action) => {
+      state.filterCampaigns = action.payload;
     });
 
     builder.addCase(reqToGetLead.pending, (state) => {

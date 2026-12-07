@@ -256,6 +256,16 @@ export const apiRoutes = {
     adKpis: "/app/integrations/ads/kpis",
     adChartPerformance: "/app/integrations/ads/charts/performance",
     adChartChannelMix: "/app/integrations/ads/charts/channel-mix",
+    // The Analytics tab. The comparison and the attribution read figures the
+    // hourly sync already stored, so both answer with no platform reachable;
+    // the breakdown is the one call here that reaches a platform live and
+    // answers "not available" with a reason rather than failing.
+    adAnalyticsComparison: "/app/integrations/ads/analytics/comparison",
+    adAnalyticsBreakdown: "/app/integrations/ads/analytics/breakdown",
+    // Leads attributed to each campaign, with how many reached each CRM stage.
+    // Only ads.view: the lead counts are narrowed to whatever leads the caller
+    // may see, rather than the whole view needing a second permission.
+    adAnalyticsAttribution: "/app/integrations/ads/analytics/lead-attribution",
     // The creative library: the images, videos and carousels kept ready to put
     // on an ad, with the ad copy that goes with them. One creative's own paths
     // hang off this one ("/{id}", "/{id}/preview", "/{id}/cards/{cardId}/preview").

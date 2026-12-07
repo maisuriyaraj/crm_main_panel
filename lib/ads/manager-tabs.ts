@@ -36,13 +36,7 @@ export const AD_MANAGER_TABS: AdManagerTab[] = [
     built: false,
     blurb: "A/B testing runs two versions of an ad against each other and tells you which one did better.",
   },
-  {
-    key: "analytics",
-    label: "Analytics",
-    route: pageRoutes.adsManagerAnalytics,
-    built: false,
-    blurb: "Analytics brings the spend, reach and conversion figures together into charts across every platform.",
-  },
+  { key: "analytics", label: "Analytics", route: pageRoutes.adsManagerAnalytics, built: true },
   // Not one of the product's six tabs either. It sits beside Connections because
   // it is about the same thing — what a connected platform is set up to do — and
   // because a form that is not being watched is the commonest reason somebody is
