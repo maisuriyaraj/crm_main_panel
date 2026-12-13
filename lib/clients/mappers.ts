@@ -96,6 +96,7 @@ export const mapClientDetailFromApi = (raw: Row = {}): BillingClientDetail => {
       currency: totals.currency ?? currency,
       invoicedMinor: minor(totals.invoiced_minor),
       paidMinor: minor(totals.paid_minor),
+      creditedMinor: minor(totals.credited_minor),
       outstandingMinor: minor(totals.outstanding_minor),
       overdueMinor: minor(totals.overdue_minor),
       invoiceCount: Number(totals.invoice_count ?? 0),
@@ -108,7 +109,12 @@ export const mapClientDetailFromApi = (raw: Row = {}): BillingClientDetail => {
       outstandingMinor: minor(credit.outstanding_minor),
       availableMinor: minor(credit.available_minor),
       exceeds: credit.exceeds === null || credit.exceeds === undefined ? null : credit.exceeds === true,
+      isPartialView: credit.is_partial_view === true,
+      excludedCurrencies: Array.isArray(credit.excluded_currencies)
+        ? credit.excluded_currencies.map(String)
+        : [],
     },
+    currencies: Array.isArray(raw.currencies) ? raw.currencies.map(String) : [],
     // Read rather than assumed: the API decides what it can answer, and absent
     // means not available.
     invoicesAvailable: raw.invoices_available === true,

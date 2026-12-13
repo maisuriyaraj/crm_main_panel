@@ -39,6 +39,11 @@ export function CreditLimitWarning({
   // Off by default: a form that reassures on every keystroke is noise, and the
   // warning is what BI-CL3 asks for.
   showWhenWithin = false,
+  // The currencies this client is also invoiced in, which these figures leave out. A
+  // credit limit is judged inside one currency — what someone owes in dollars is not
+  // part of what they owe in rupees — so when there are others the warning has to say
+  // that it is talking about one of several, or it reads as the whole relationship.
+  excludedCurrencies = [],
   className,
 }: {
   client: CreditLimited | null | undefined;
@@ -47,6 +52,7 @@ export function CreditLimitWarning({
   newInvoiceTotalMinor?: number | null;
   currentOutstandingMinor?: number | null;
   showWhenWithin?: boolean;
+  excludedCurrencies?: string[];
   className?: string;
 }) {
   const check = creditLimitCheck(client, newInvoiceTotalMinor, currentOutstandingMinor);
@@ -85,6 +91,13 @@ export function CreditLimitWarning({
               value={formatMinor(over ? check.overByMinor : check.availableMinor, currency)}
             />
           </dl>
+        )}
+
+        {excludedCurrencies.length > 0 && (
+          <p className="text-xs">
+            These are {currency} figures only. {clientName} is also invoiced in{" "}
+            {excludedCurrencies.join(" and ")}, judged separately against the same limit.
+          </p>
         )}
       </AlertDescription>
     </Alert>

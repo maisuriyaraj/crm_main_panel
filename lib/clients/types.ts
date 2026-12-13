@@ -88,18 +88,30 @@ export interface BillingClient {
 // What the detail read adds on top of the client itself. Every money figure is
 // null today, because no invoice exists to add up.
 export interface ClientCredit {
+  // The currency these figures are in. What a client owes in one currency is not part
+  // of what it owes in another, so a limit is judged inside a single currency and
+  // never against a sum across them.
   currency: string;
   hasLimit: boolean;
   limitMinor: number | null;
   outstandingMinor: number | null;
   availableMinor: number | null;
   exceeds: boolean | null;
+  // True when this client has invoices in currencies these figures leave out. The
+  // screen must say which, rather than showing one currency's balance as the whole
+  // relationship.
+  isPartialView: boolean;
+  excludedCurrencies: string[];
 }
 
 export interface ClientTotals {
   currency: string;
   invoicedMinor: number | null;
   paidMinor: number | null;
+  // What credit notes have given back. Not part of `paidMinor` — a credit is not
+  // money received — but `outstandingMinor` is already net of it, because that is
+  // what is still owed.
+  creditedMinor: number | null;
   outstandingMinor: number | null;
   overdueMinor: number | null;
   invoiceCount: number;
@@ -131,6 +143,9 @@ export interface BillingClientDetail extends BillingClient {
   outstandingBalance: number | null;
   totals: ClientTotals;
   credit: ClientCredit;
+  // Every currency this client has actually been invoiced in. One entry means the
+  // figures above tell the whole story; more than one means they do not.
+  currencies: string[];
   invoicesAvailable: boolean;
   paymentsAvailable: boolean;
   // The API's own plain-words explanation, shown rather than reworded here so a

@@ -2,6 +2,10 @@
 // The split is the same one the leads, clients and products mappers use:
 // snake_case on the wire, camelCase in the panel, converted in exactly one place.
 
+import {
+  TEMPLATE_CHOICE_DEFAULT,
+  TEMPLATE_CHOICE_NONE,
+} from "@/lib/invoice-templates/types";
 import type {
   Invoice,
   InvoiceAttachment,
@@ -24,6 +28,11 @@ import type {
   InvoiceVersion,
   InvoiceWarning,
   PlaceOfSupplySource,
+  InvoicePaymentAttempt,
+  InvoiceLateFee,
+  InvoiceReminderSent,
+  PaymentAttemptStatus,
+  PaymentProvider,
 } from "./types";
 import { majorToMinor, parseQuantity } from "./types";
 
@@ -52,7 +61,10 @@ const mapTaxLine = (raw: Row = {}): InvoiceTaxLine => ({
   amountMinor: num(raw.amount_minor),
 });
 
-const mapTax = (raw: Row = {}): InvoiceTax => ({
+// Exported because a credit note reverses tax in exactly this shape — the same slabs
+// the invoice charged — so both read it through one mapper rather than two that could
+// drift apart.
+export const mapTax = (raw: Row = {}): InvoiceTax => ({
   mode: (raw.mode as InvoiceTaxMode) ?? "none",
   lines: Array.isArray(raw.lines) ? raw.lines.map(mapTaxLine) : [],
   cgstMinor: num(raw.cgst_minor),
@@ -119,6 +131,10 @@ const mapCredit = (raw: Row | null | undefined): InvoiceCredit | null => {
     exceeds: raw.exceeds === null || raw.exceeds === undefined ? null : raw.exceeds === true,
     overByMinor: num(raw.over_by_minor),
     warning: text(raw.warning),
+    isPartialView: raw.is_partial_view === true,
+    excludedCurrencies: Array.isArray(raw.excluded_currencies)
+      ? raw.excluded_currencies.map(String)
+      : [],
   };
 };
 
@@ -167,6 +183,11 @@ const mapInvoiceBase = (raw: Row = {}): Invoice => ({
   issueDateDisplay: text(raw.issue_date_display),
   dueDateDisplay: text(raw.due_date_display),
   currency: raw.currency ?? "INR",
+  exchangeRate: nullableNum(raw.exchange_rate),
+  baseTotalMinor: nullableNum(raw.base_total_minor),
+  templateId: raw.template_id === null || raw.template_id === undefined ? null : String(raw.template_id),
+  templateName: text(raw.template_name),
+  templateCleared: raw.template_cleared === true,
   subtotalMinor: num(raw.subtotal_minor),
   discountMinor: num(raw.discount_minor),
   shippingMinor: num(raw.shipping_minor),
@@ -180,6 +201,32 @@ const mapInvoiceBase = (raw: Row = {}): Invoice => ({
   amountPaidMinor: num(raw.amount_paid_minor),
   balanceMinor: num(raw.balance_minor),
   partlyPaid: raw.partly_paid === true,
+  // The credit figures, taken as the server worked them out. An older server that
+  // sends none of these leaves the invoice reading as uncredited, which is correct for
+  // one that has no credit notes.
+  creditedMinor: num(raw.credited_minor),
+  // Falls back to the plain balance rather than to zero: with no credit block, what is
+  // left to pay IS the balance, and defaulting to zero would read as "nothing owed".
+  effectiveBalanceMinor:
+    raw.effective_balance_minor === null || raw.effective_balance_minor === undefined
+      ? num(raw.balance_minor)
+      : num(raw.effective_balance_minor),
+  fullyCredited: raw.fully_credited === true,
+  partlyCredited: raw.partly_credited === true,
+  // BI-P6's late fees, taken as the server worked them out. An older server that sends
+  // none of these reads as an invoice with no fees, which is correct for one that has
+  // none.
+  lateFeeMinor: num(raw.late_fee_minor),
+  // Falls back to the effective balance for the same reason that one falls back to the
+  // plain balance: with no late-fee block, what is owed IS what is left to pay, and
+  // defaulting to zero would read as "nothing owed".
+  totalDueMinor:
+    raw.total_due_minor === null || raw.total_due_minor === undefined
+      ? (raw.effective_balance_minor === null || raw.effective_balance_minor === undefined
+        ? num(raw.balance_minor)
+        : num(raw.effective_balance_minor))
+      : num(raw.total_due_minor),
+  hasLateFees: raw.has_late_fees === true,
   version: num(raw.version, 1),
   submittedAt: text(raw.submitted_at),
   approvedAt: text(raw.approved_at),
@@ -234,6 +281,14 @@ export const mapInvoiceDetailFromApi = (raw: Row = {}): InvoiceDetail => {
   const summary = (raw.payments_summary ?? {}) as Row;
   return {
     ...mapInvoiceBase(raw),
+    // Falls back to the stored status, so an older server that sends no display status
+    // still draws a correct — if less specific — badge rather than an empty one.
+    displayStatus:
+      (raw.display_status as InvoiceDisplayStatus) ?? (raw.status as InvoiceStatus) ?? "draft",
+    // Falls back to the invoice's own currency, which is right whenever the two are
+    // the same and harmless when they are not: the converted figure it labels is only
+    // ever sent alongside a rate.
+    baseCurrency: raw.base_currency ?? raw.currency ?? "INR",
     client: mapInvoiceClientFromApi(raw.client),
     lineItems: Array.isArray(raw.line_items) ? raw.line_items.map(mapInvoiceLineFromApi) : [],
     credit: mapCredit(raw.credit),
@@ -265,12 +320,69 @@ export const mapInvoiceDetailFromApi = (raw: Row = {}): InvoiceDetail => {
       attachFiles: raw.actions?.attach_files === true,
       duplicate: raw.actions?.duplicate === true,
       convertToReceipt: raw.actions?.convert_to_receipt === true,
+      createPaymentLink: raw.actions?.create_payment_link === true,
     },
     creditNotesAvailable: raw.credit_notes_available === true,
     paymentGatewayAvailable: raw.payment_gateway_available === true,
+    // BI-P4, BI-P6, BI-P5. Each defaults to empty rather than to undefined, so a screen
+    // can map over them without guarding, and an older server that sends none of them
+    // reads as an invoice with no links, no fees and no reminders.
+    paymentAttempts: Array.isArray(raw.payment_attempts)
+      ? raw.payment_attempts.map(mapPaymentAttemptFromApi)
+      : [],
+    lateFees: Array.isArray(raw.late_fees) ? raw.late_fees.map(mapLateFeeFromApi) : [],
+    chargedMinor: num(raw.charged_minor),
+    reminders: Array.isArray(raw.reminders) ? raw.reminders.map(mapReminderSentFromApi) : [],
     outcome: mapOutcome(raw.outcome),
   };
 };
+
+// ─── BI-P4 / BI-P5 / BI-P6 row mappers ───────────────────────────────────────
+
+export const mapPaymentAttemptFromApi = (raw: Row = {}): InvoicePaymentAttempt => ({
+  id: String(raw.id ?? ""),
+  provider: (raw.provider ?? "razorpay") as PaymentProvider,
+  status: (raw.status ?? "created") as PaymentAttemptStatus,
+  amountMinor: num(raw.amount_minor),
+  currency: (raw.currency as string) ?? "INR",
+  amount: (raw.amount as string) ?? "",
+  providerReference: text(raw.provider_reference),
+  // Present only in the response that created the link, which is why it is read with
+  // `?? null` rather than defaulted: its absence is the normal case.
+  paymentUrl: text(raw.payment_url),
+  expiresAt: text(raw.expires_at),
+  paidAt: text(raw.paid_at),
+  failureReason: text(raw.failure_reason),
+  createdAt: text(raw.created_at),
+});
+
+export const mapLateFeeFromApi = (raw: Row = {}): InvoiceLateFee => ({
+  id: String(raw.id ?? ""),
+  amountMinor: num(raw.amount_minor),
+  amount: (raw.amount as string) ?? "",
+  currency: (raw.currency as string) ?? "INR",
+  chargedOn: (raw.charged_on as string) ?? "",
+  period: (raw.period as string) ?? "",
+  mode: (raw.mode ?? "percent") as "flat" | "percent",
+  percentBp:
+    raw.percent_bp === null || raw.percent_bp === undefined ? null : num(raw.percent_bp),
+  basisMinor:
+    raw.basis_minor === null || raw.basis_minor === undefined ? null : num(raw.basis_minor),
+  daysOverdue:
+    raw.days_overdue === null || raw.days_overdue === undefined ? null : num(raw.days_overdue),
+  waived: raw.waived === true,
+  waivedAt: text(raw.waived_at),
+  waiverReason: text(raw.waiver_reason),
+});
+
+export const mapReminderSentFromApi = (raw: Row = {}): InvoiceReminderSent => ({
+  id: String(raw.id ?? ""),
+  moment: (raw.moment as string) ?? "",
+  channel: (raw.channel ?? "email") as "email" | "sms",
+  sentOn: (raw.sent_on as string) ?? "",
+  sentAt: text(raw.sent_at),
+  description: (raw.description as string) ?? "",
+});
 
 export const mapInvoiceSummaryFromApi = (raw: Row = {}): InvoiceSummary => {
   const counts = (raw.counts ?? {}) as Row;
@@ -282,6 +394,7 @@ export const mapInvoiceSummaryFromApi = (raw: Row = {}): InvoiceSummary => {
     overdueMinor: num(raw.overdue_minor),
     partialMinor: num(raw.partial_minor),
     draftMinor: num(raw.draft_minor),
+    creditedMinor: num(raw.credited_minor),
     counts: {
       total: num(counts.total),
       draft: num(counts.draft),
@@ -290,8 +403,15 @@ export const mapInvoiceSummaryFromApi = (raw: Row = {}): InvoiceSummary => {
       paid: num(counts.paid),
       overdue: num(counts.overdue),
       partial: num(counts.partial),
+      credited: num(counts.credited),
       void: num(counts.void),
     },
+    // Only the single summary row carries these; a per-currency row is complete for
+    // its own currency by definition, so both default to "nothing is missing".
+    isPartialView: raw.is_partial_view === true,
+    excludedCurrencies: Array.isArray(raw.excluded_currencies)
+      ? raw.excluded_currencies.map(String)
+      : [],
   };
 };
 
@@ -359,6 +479,15 @@ export interface InvoiceFormValues {
   roundOffApplied: boolean;
   notes: string;
   terms: string;
+  // BI-X4. The currency this invoice is raised in, and the rate to the organization's
+  // own currency. The rate is held as typed text, like every other amount on this
+  // form, so a half-typed "83." is not silently read as a number.
+  currency: string;
+  exchangeRate: string;
+  // BI-X3. Which look this invoice gets: a template's id, or one of the two sentinels
+  // that stand for "my default" and "the built-in look". Held as the select's own
+  // value so the two null cases stay apart all the way to the request.
+  templateChoice: string;
 }
 
 let lineKeySeed = 0;
@@ -378,7 +507,10 @@ export const emptyLine = (): InvoiceLineFormValues => ({
   taxRatePercent: null,
 });
 
-export const emptyInvoiceForm = (): InvoiceFormValues => ({
+// `baseCurrency` starts a new invoice in the organization's own currency, which is what
+// nearly every invoice is. Left out, the currency box is simply empty and the server
+// applies the same default.
+export const emptyInvoiceForm = (baseCurrency?: string | null): InvoiceFormValues => ({
   clientId: null,
   invoiceNumber: "",
   issueDate: "",
@@ -389,6 +521,10 @@ export const emptyInvoiceForm = (): InvoiceFormValues => ({
   roundOffApplied: true,
   notes: "",
   terms: "",
+  currency: baseCurrency ?? "",
+  exchangeRate: "",
+  // A new invoice has expressed no view, so the default applies when it is sent.
+  templateChoice: TEMPLATE_CHOICE_DEFAULT,
 });
 
 // An invoice being edited, back into form values.
@@ -417,6 +553,16 @@ export const invoiceToFormValues = (invoice: InvoiceDetail): InvoiceFormValues =
   roundOffApplied: invoice.roundOffApplied,
   notes: invoice.notes ?? "",
   terms: invoice.terms ?? "",
+  currency: invoice.currency,
+  // Shown as the server stored it, trailing zeros trimmed: a rate is not money, so it
+  // is not forced to two decimals — 83.5 should read as "83.5", not "83.50", and a
+  // rate like 0.01834 keeps every digit it was saved with.
+  exchangeRate: invoice.exchangeRate === null ? "" : String(invoice.exchangeRate),
+  templateChoice: invoice.templateId
+    ? invoice.templateId
+    : invoice.templateCleared
+      ? TEMPLATE_CHOICE_NONE
+      : TEMPLATE_CHOICE_DEFAULT,
 });
 
 const idOrNull = (value: string | null): number | null => {
@@ -445,18 +591,54 @@ export const mapLineFormToApi = (line: InvoiceLineFormValues): InvoiceLineInput 
 // What the form sends. `line_items` always replaces the whole set, which is what
 // the API expects: a form posts the lines it has, and there is no second, quiet
 // way for a line to change.
-export const mapInvoiceFormToApi = (values: InvoiceFormValues): InvoiceInput => ({
-  client_id: idOrNull(values.clientId) ?? undefined,
-  issue_date: values.issueDate || undefined,
-  due_date: values.dueDate || undefined,
-  invoice_number: values.invoiceNumber.trim() ? values.invoiceNumber.trim() : null,
-  line_items: values.lines.filter((line) => !isBlankLine(line)).map(mapLineFormToApi),
-  discount_minor: majorToMinor(values.discount),
-  shipping_minor: majorToMinor(values.shipping),
-  round_off_applied: values.roundOffApplied,
-  notes: values.notes.trim() ? values.notes.trim() : null,
-  terms: values.terms.trim() ? values.terms.trim() : null,
-});
+// `baseCurrency` is the organization's own. It decides whether a rate is sent at all:
+// the server refuses a rate alongside its own currency rather than ignoring one, so
+// sending a leftover rate after someone switched back to the base currency would turn
+// into a confusing refusal. `omitCurrency` is for an invoice that has already been
+// sent, whose currency and rate are fixed — sending them unchanged would still be
+// refused, so they are left out of the patch entirely.
+export const mapInvoiceFormToApi = (
+  values: InvoiceFormValues,
+  { baseCurrency, omitCurrency = false }: { baseCurrency?: string | null; omitCurrency?: boolean } = {},
+): InvoiceInput => {
+  const out: InvoiceInput = {
+    client_id: idOrNull(values.clientId) ?? undefined,
+    issue_date: values.issueDate || undefined,
+    due_date: values.dueDate || undefined,
+    invoice_number: values.invoiceNumber.trim() ? values.invoiceNumber.trim() : null,
+    line_items: values.lines.filter((line) => !isBlankLine(line)).map(mapLineFormToApi),
+    discount_minor: majorToMinor(values.discount),
+    shipping_minor: majorToMinor(values.shipping),
+    round_off_applied: values.roundOffApplied,
+    notes: values.notes.trim() ? values.notes.trim() : null,
+    terms: values.terms.trim() ? values.terms.trim() : null,
+  };
+
+  // BI-X3. Which look the invoice gets. "My default" sends nothing at all, because the
+  // field being absent is how "no choice made" is said; the built-in look sends an
+  // explicit null, which is what tells the server not to apply the default at send
+  // time. Sending null for both would silently turn every invoice built-in.
+  if (values.templateChoice === TEMPLATE_CHOICE_NONE) {
+    out.template_id = null;
+  } else if (values.templateChoice && values.templateChoice !== TEMPLATE_CHOICE_DEFAULT) {
+    const templateId = Number(values.templateChoice);
+    if (Number.isFinite(templateId) && templateId > 0) out.template_id = templateId;
+  }
+
+  if (omitCurrency) return out;
+
+  const currency = (values.currency || "").trim().toUpperCase();
+  if (currency) out.currency = currency;
+
+  // A rate belongs on the request only when the currency actually differs from the
+  // organization's. An unreadable or empty box is left out so the server answers
+  // "a rate is needed" rather than the panel guessing a number.
+  if (currency && baseCurrency && currency !== baseCurrency) {
+    const rate = Number(String(values.exchangeRate).replace(/,/g, "").trim());
+    if (Number.isFinite(rate) && rate > 0) out.exchange_rate = rate;
+  }
+  return out;
+};
 
 // ─── Field errors onto the form ──────────────────────────────────────────────
 

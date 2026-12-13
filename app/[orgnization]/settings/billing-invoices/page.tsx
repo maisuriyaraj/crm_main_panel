@@ -30,6 +30,7 @@ import { buildOrgRoute, invoiceRoute, pageRoutes } from "@/lib/constants";
 
 import { NoAccess } from "@/components/auth/no-access";
 import { InvoiceBulkBar } from "@/components/billing/invoice-bulk-bar";
+import { CreditedBadge } from "@/components/billing/invoice-credit-note";
 import { InvoiceStatusBadge, PartlyPaidNote, ViewedBadge } from "@/components/billing/invoice-status-badge";
 import { ServerList, type ServerListColumn } from "@/components/shared/server-list";
 import { Truncated } from "@/components/shared/field-help";
@@ -306,6 +307,9 @@ function InvoicesWorkspace() {
         <div className="flex flex-wrap items-center gap-1.5">
           <InvoiceStatusBadge status={row.status} />
           <ViewedBadge invoice={row} />
+          {/* Only for an invoice that is part credited: a fully credited one already
+              reads "Credited" on the badge beside this. */}
+          <CreditedBadge invoice={row} />
         </div>
       ),
     },
@@ -407,9 +411,36 @@ function InvoicesWorkspace() {
                 {formatMinor(totals.draftMinor, totals.currency)}, which nobody has been billed for yet.
               </span>
             )}
+            {/* A credit is not money received, so it is said on its own rather than
+                folded into Paid. The Waiting and Overdue cards above are already net
+                of it, because those are what is still owed. */}
+            {totals.creditedMinor > 0 && (
+              <span>
+                {formatMinor(totals.creditedMinor, totals.currency)} credited back
+                {totals.counts.credited > 0 &&
+                  `, ${
+                    totals.counts.credited === 1
+                      ? "1 invoice settled"
+                      : `${totals.counts.credited} invoices settled`
+                  } by a credit note`}
+                .
+              </span>
+            )}
           </div>
         </div>
       ))}
+
+      {/* BI-X4. The cards above are per currency and complete, which is the point of
+          drawing them that way. This says so out loud once there is more than one, so
+          nobody reads the first row as the whole business. */}
+      {summaries.length > 1 && (
+        <p className="text-xs text-muted-foreground">
+          These figures are kept separate by currency and never added together —{" "}
+          {summaries.map((row) => row.currency).join(", ")}. There is no combined total,
+          because adding amounts in different currencies would give a figure in none of
+          them.
+        </p>
+      )}
 
       {!canCreate && (
         <Alert>

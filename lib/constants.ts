@@ -38,6 +38,24 @@ export const pageRoutes = {
     invoices: "/settings/billing-invoices",
     invoiceNew: "/settings/billing-invoices/new",
     invoiceApprovals: "/settings/billing-invoices/approvals",
+    // The credit notes raised against those invoices. Its own screen in the Billing
+    // area, because a credit note is its own document and a tenant looks for the list
+    // of them rather than hunting through invoices.
+    creditNotes: "/settings/billing-credit-notes",
+    // The reports over the invoices: revenue, aging, who owes what, tax. Its own screen
+    // in the same Billing area, because a report is read on its own and compared with
+    // last month rather than worked on alongside a list of invoices.
+    billingReports: "/settings/billing-reports",
+    // The quotes (estimates) the organization sends its own clients, before anything is
+    // billed. Its own screen beside the invoices: most quotes never become invoices, so
+    // they are not a stage of one.
+    quotes: "/settings/billing-quotes",
+    quoteNew: "/settings/billing-quotes/new",
+    // The standing arrangements that raise invoices on their own, every week, month,
+    // quarter or year. Its own screen beside the invoices, because an arrangement is not
+    // an invoice: it exists before the first one it raises and outlives every one of them.
+    invoiceSchedules: "/settings/billing-schedules",
+    invoiceScheduleNew: "/settings/billing-schedules/new",
     settingsCompany: "/settings/company",
     settingsNotifications: "/settings/notifications",
     settingsTeamRoles: "/settings/team/roles",
@@ -71,6 +89,20 @@ export const billingClientRoute = (clientId: string) => `${pageRoutes.billingCli
 export const invoiceRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}`;
 export const invoiceDetailRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}`;
 export const invoiceEditRoute = (invoiceId: string) => `${pageRoutes.invoices}/${invoiceId}/edit`;
+
+// One quote, and the form that edits it. A draft and a sent quote both open the same
+// form; one the client has already answered opens read-only, because changing the terms
+// of an accepted offer would rewrite what was agreed.
+export const quoteRoute = (quoteId: string) => `${pageRoutes.quotes}/${quoteId}`;
+export const quoteEditRoute = (quoteId: string) => `${pageRoutes.quotes}/${quoteId}/edit`;
+
+// One recurring arrangement, and the form that edits it. An active or paused one opens
+// the form; a finished or cancelled one opens read-only, because changing what a stopped
+// arrangement says it would bill rewrites the record of what was agreed.
+export const invoiceScheduleRoute = (scheduleId: string) =>
+  `${pageRoutes.invoiceSchedules}/${scheduleId}`;
+export const invoiceScheduleEditRoute = (scheduleId: string) =>
+  `${pageRoutes.invoiceSchedules}/${scheduleId}/edit`;
 
 // Joins an org id/slug with a pageRoutes value. `route` already carries its
 // own leading slash, so this must not add a second one between the two.
@@ -172,12 +204,30 @@ export const apiRoutes = {
     billingSettingsTaxRates: "/app/billing-settings/tax-rates",
     billingSettingsEmailTemplates: "/app/billing-settings/email-templates",
     billingSettingsPaymentGateways: "/app/billing-settings/payment-gateways",
+    // When the organization chases an unpaid invoice (SRS 7.5, BI-P5). The schedule
+    // belongs to the organization, not to any one invoice, so it lives with the other
+    // billing settings; one rule takes a trailing id.
+    billingSettingsReminders: "/app/billing-settings/reminders",
+    // What the organization charges a client for paying late (SRS 7.5, BI-P6). One rule
+    // per organization, so a single resource rather than a list.
+    billingSettingsLateFee: "/app/billing-settings/late-fee",
+    // The organization's own SMS account, used to text invoice reminders (SRS 7.5,
+    // BI-P5). One account per organization, so a single resource.
+    billingSettingsSms: "/app/billing-settings/sms",
     // Accounting sync: the tenant's own Zoho Books, QuickBooks or Tally. One
     // connection takes a trailing provider; the Tally voucher file is a download.
     billingSettingsAccounting: "/app/billing-settings/accounting",
     billingSettingsAccountingItems: "/app/billing-settings/accounting/sync-items",
     billingSettingsAccountingSync: "/app/billing-settings/accounting/sync",
     billingSettingsTallyExport: "/app/billing-settings/accounting/tally/export.xml",
+    // GST e-invoicing (SRS 7.6, BI-X6): the organization's own registration on the
+    // Indian GST portal. One resource, because a tenant has one GSTIN; "/test"
+    // authenticates without registering anything, "/invoices" lists what has been
+    // registered and "/retry" sends the failures again.
+    billingSettingsEinvoicing: "/app/billing-settings/einvoicing",
+    billingSettingsEinvoicingTest: "/app/billing-settings/einvoicing/test",
+    billingSettingsEinvoicingInvoices: "/app/billing-settings/einvoicing/invoices",
+    billingSettingsEinvoicingRetry: "/app/billing-settings/einvoicing/retry",
     // The clients the organization invoices. One client takes a trailing id, and
     // "/{id}/status" is the only way a client leaves the list: there is no delete.
     billingClients: "/app/billing/clients",
@@ -187,12 +237,43 @@ export const apiRoutes = {
     billingProducts: "/app/billing/products",
     // The invoices the organization SENDS its own clients (SRS 7.3). One invoice
     // takes a trailing id, then "/submit", "/approve", "/void", "/payments",
-    // "/number", "/pdf" or "/attachments".
+    // "/number", "/pdf" or "/attachments" — and, since SRS 7.5, "/payment-links",
+    // "/reminders" or "/late-fees".
     //
     // Note the path: `billing-invoices`, not `billing/invoices`. That one is
     // already taken by `billingInvoices` above, which is the invoices OrbitOps
     // sends this organization — a different document, so it cannot share a path.
     invoices: "/app/billing-invoices",
+    // The credit notes the organization raises against those invoices (SRS 7.6). A
+    // sibling of the invoices path, not a child of it: a credit note is its own
+    // document with its own number series and its own screen, even though it always
+    // credits exactly one invoice. One takes a trailing id, then "/issue" or "/pdf";
+    // "?invoice_id=" narrows the list to one invoice, which is what an invoice page asks
+    // for.
+    creditNotes: "/app/billing-credit-notes",
+    // The reports over those invoices (SRS 7.9): revenue, aging, collection rate,
+    // revenue by client and by product, the GSTR-1-ready tax summary and payments
+    // received. A sibling of the invoices for the same reason they are a sibling of
+    // `billingInvoices`: these report on what the organization bills its clients, never
+    // on what OrbitOps bills the organization. Read-only; "/export" downloads one report
+    // as CSV, Excel or PDF.
+    billingReports: "/app/billing-reports",
+    billingReportsExport: "/app/billing-reports/export",
+    // The quotes the organization sends its own clients (SRS 7.5). A sibling of the
+    // invoices and the credit notes for the same reason: a quote is its own document with
+    // its own QTE number series, and it becomes an invoice only if the client accepts.
+    // One takes a trailing id, then "/send", "/accept", "/reject", "/convert" or "/pdf".
+    quotes: "/app/billing-quotes",
+    // The recurring billing arrangements (SRS 7.6). A sibling of the invoices, the credit
+    // notes and the quotes for the same reason: an arrangement is its own thing with its
+    // own list, not a child of any one invoice. One schedule takes a trailing id, and
+    // pause/resume/cancel/refresh-lines hang off that.
+    invoiceSchedules: "/app/invoice-schedules",
+    // How those invoices look: logo, colours, which blocks are drawn (SRS 7.6). A
+    // sibling of the invoices rather than part of the billing settings, because a
+    // tenant keeps several and picks one per invoice. One takes a trailing id, then
+    // "/default" or "/logo".
+    invoiceTemplates: "/app/invoice-templates",
     notifications: "/app/notifications",
     notificationsReadAll: "/app/notifications/read-all",
     // Each member's own choice of which notices they get.
@@ -284,6 +365,13 @@ export const apiRoutes = {
     // with a reason rather than failing when a platform cannot be asked.
     adSetEstimate: "/app/integrations/ads/ad-sets/estimate",
     adSetInterests: "/app/integrations/ads/ad-sets/interests",
+    // A/B tests: two or more versions of one thing run against each other, with a
+    // winner. A variant is an ad set, so a test names ad sets that already exist and
+    // creates nothing at a platform — the whole form works with none connected. One
+    // test's own paths hang off this one ("/{id}", "/{id}/start", "/{id}/cancel",
+    // "/{id}/apply" — applying is the only call here that reaches a platform, and it
+    // pauses the losing variants' ad sets).
+    adTests: "/app/integrations/ads/tests",
     // Auto-optimisation: the toggle and the limits that let OrbitOps move part of the
     // weakest ad set's daily budget to the strongest one, and the log of every
     // decision it made. Reading and saving reach no platform; only the run does.

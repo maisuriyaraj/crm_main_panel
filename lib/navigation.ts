@@ -1,11 +1,15 @@
 import {
   BarChart3,
   Building,
+  CalendarClock,
+  ChartColumn,
   CreditCard,
+  FileSignature,
   FileText,
   LayoutDashboard,
   Megaphone,
   Package,
+  Receipt,
   ReceiptText,
   UserPlus,
   Users,
@@ -50,6 +54,21 @@ export const settingsLinks: SettingsLink[] = [
   // The invoices this organization sends its own clients. Above the settings
   // behind them, because this is the screen people actually work in.
   { label: "Invoices", href: pageRoutes.invoices, permission: "invoices.view" },
+  // What has been credited back against those invoices. Reading one rides on
+  // `invoices.view`, so it appears for anyone who can read the invoices themselves.
+  { label: "Credit notes", href: pageRoutes.creditNotes, permission: "invoices.view" },
+  // What all of it adds up to: revenue, who owes what and how old it is, and the tax
+  // figures a return is filled in from. Rides on `invoices.view` like the credit notes:
+  // a report is a different view of the invoices somebody may already read, not a new
+  // thing to be allowed.
+  { label: "Reports", href: pageRoutes.billingReports, permission: "invoices.view" },
+  // What has been offered but not yet billed. Reading one rides on `invoices.view` too:
+  // somebody who may see what a client was billed should see what it was offered.
+  { label: "Quotes", href: pageRoutes.quotes, permission: "invoices.view" },
+  // Standing arrangements that raise invoices on their own. Reading rides on
+  // `invoices.view` and setting one up on `invoices.create`, with no key of its own:
+  // arranging for a client to be billed every month IS invoice creation.
+  { label: "Recurring invoices", href: pageRoutes.invoiceSchedules, permission: "invoices.view" },
   // `/auth/me` drops the invoices keys while billing_enabled is off, so this one
   // permission gates the flag and the role together.
   { label: "Invoice settings", href: pageRoutes.settingsBillingSettings, permission: "invoices.view" },
@@ -95,6 +114,18 @@ export const navGroups: NavGroupConfig[] = [
       // behind them. The list comes first: it is where the work happens, and the
       // settings are set up once.
       { label: "Invoices", icon: FileText, href: pageRoutes.invoices, permission: "invoices.view", module: "invoices" },
+      // Credits against those invoices. Same key as the invoices, because a credit
+      // note is part of the story of the invoice it corrects.
+      { label: "Credit notes", icon: Receipt, href: pageRoutes.creditNotes, permission: "invoices.view", module: "invoices" },
+      // What the invoices add up to. Same key as the invoices, because a report is a
+      // reading of them rather than a separate thing to be granted.
+      { label: "Reports", icon: ChartColumn, href: pageRoutes.billingReports, permission: "invoices.view", module: "invoices" },
+      // Quotes sit beside the invoices rather than before them: a quote is its own
+      // document, and most never become invoices at all.
+      { label: "Quotes", icon: FileSignature, href: pageRoutes.quotes, permission: "invoices.view", module: "invoices" },
+      // Arrangements that bill on a rhythm, with nobody present. Beside the invoices
+      // they raise, because that is what somebody checking one has come to see.
+      { label: "Recurring invoices", icon: CalendarClock, href: pageRoutes.invoiceSchedules, permission: "invoices.view", module: "invoices" },
       { label: "Invoice settings", icon: ReceiptText, href: pageRoutes.settingsBillingSettings, permission: "invoices.view", module: "invoices" },
       // Whom the organization invoices. The clients.* keys live in the invoices
       // catalog module, so that is what explains it being unavailable.
@@ -124,6 +155,12 @@ export const createActions: CreateAction[] = [
   { label: "New lead", icon: UserPlus, href: pageRoutes.leads, permission: "leads.create", module: "leads", param: "new" },
   { label: "New contact", icon: Users, href: pageRoutes.contacts, permission: "contacts.create", module: "contacts", param: "new" },
   { label: "New invoice", icon: FileText, href: pageRoutes.invoiceNew, permission: "invoices.create", module: "invoices" },
+  // Drafting a quote has its own key: it commits the organization to nothing, so roles
+  // that may not raise an invoice can still make an offer.
+  { label: "New quote", icon: FileSignature, href: pageRoutes.quoteNew, permission: "quotes.create", module: "invoices" },
+  // Unlike a quote this needs `invoices.create`: it is a standing instruction to raise
+  // real invoices, so it is the same decision as billing the client directly.
+  { label: "New recurring invoice", icon: CalendarClock, href: pageRoutes.invoiceScheduleNew, permission: "invoices.create", module: "invoices" },
   { label: "New client", icon: Building, href: pageRoutes.billingClients, permission: "clients.manage", module: "invoices", param: "new" },
   { label: "New product or service", icon: Package, href: pageRoutes.billingProducts, permission: "products.manage", module: "invoices", param: "new" },
 ];

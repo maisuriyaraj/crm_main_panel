@@ -2,7 +2,7 @@
 
 ## What This Is
 
-OrbitOps (this repo: `main-panel`) is the public-facing front end for a unified business-growth platform — a CRM, sales pipeline, marketing automation, ad campaign management, billing/invoicing, and analytics combined into one product. This repo currently holds the marketing landing page and the auth/demo-booking entry points. See `PRODUCT_OVERVIEW.md` for the full non-technical product description.
+OrbitOps (this repo: `main-panel`) is the public-facing front end for a unified business-growth platform — a CRM, sales pipeline, marketing automation, ad campaign management, billing/invoicing, and analytics combined into one product. Beyond the marketing landing page and the auth/demo-booking entry points, the signed-in panel is built out under `app/[orgnization]/`: leads, contacts, team, and the billing module (invoices, quotes, credit notes, templates, multi-currency and recurring schedules). See `PRODUCT_OVERVIEW.md` for the full non-technical product description.
 
 ## Stack
 

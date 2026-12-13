@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink, FileText, Pencil, ReceiptText } from "lucide-react";
+import { ArrowLeft, ExternalLink, FileText, Info, Pencil, ReceiptText } from "lucide-react";
 
 import { notify } from "@/lib/commonFunctions";
 import { useAuth } from "@/hooks/useAuth";
@@ -340,10 +340,35 @@ function ClientDetail() {
               <CardTitle className="text-base">Balance</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
+              {/* BI-X4. Every figure in this card is for one currency. Said before
+                  them rather than after, so nobody reads "Outstanding" as everything
+                  this client owes when they also owe money in another currency. */}
+              {client.credit.isPartialView && (
+                <Alert>
+                  <Info className="size-4" aria-hidden />
+                  <AlertTitle>These figures are {client.totals.currency} only</AlertTitle>
+                  <AlertDescription>
+                    This client has also been invoiced in{" "}
+                    {client.credit.excludedCurrencies.join(" and ")}, which is not counted
+                    here. Amounts in different currencies are never added together,
+                    because the total would be in neither. Their invoices below show each
+                    one in its own currency.
+                  </AlertDescription>
+                </Alert>
+              )}
               <div className="space-y-1">
                 <Row label="Outstanding" value={formatMinor(client.outstandingBalance, client.totals.currency)} />
                 <Row label="Invoiced" value={formatMinor(client.totals.invoicedMinor, client.totals.currency)} />
                 <Row label="Paid" value={formatMinor(client.totals.paidMinor, client.totals.currency)} />
+                {/* Shown only when a credit note has actually been raised. A credit is
+                    not a receipt, so it sits on its own line rather than inside Paid —
+                    but Outstanding above is already net of it. */}
+                {!!client.totals.creditedMinor && client.totals.creditedMinor > 0 && (
+                  <Row
+                    label="Credited back"
+                    value={formatMinor(client.totals.creditedMinor, client.totals.currency)}
+                  />
+                )}
                 <Row label="Overdue" value={formatMinor(client.totals.overdueMinor, client.totals.currency)} />
                 {/* The limit itself is in the Details card above, and the
                     warning below states it again in words; a third copy here
@@ -362,6 +387,7 @@ function ClientDetail() {
                 currency={client.credit.currency}
                 currentOutstandingMinor={client.credit.outstandingMinor}
                 showWhenWithin
+                excludedCurrencies={client.credit.excludedCurrencies}
               />
 
               <p className="text-xs text-muted-foreground">

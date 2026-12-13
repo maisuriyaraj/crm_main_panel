@@ -53,13 +53,14 @@ export function PaymentGatewaysTab({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-6">
-      {/* Said plainly, because storing a working key normally means money can move. */}
+      {/* Said plainly, because these keys now move real money. */}
       <Alert>
-        <AlertTitle>Not used yet</AlertTitle>
+        <AlertTitle>How online payment works</AlertTitle>
         <AlertDescription>
-          These keys are stored for future payment collection. Nothing charges a card, creates a payment link or takes
-          a payment today, and no key is sent to the gateway. You can fill them in now so online payment works the day
-          it is switched on.
+          Switch one gateway on and your sent invoices can carry a &quot;Pay now&quot; link. The client pays at the
+          gateway, the gateway tells OrbitOps, and the invoice is marked paid on its own — so you must also paste the
+          webhook address below into that gateway&apos;s dashboard, or a payment will be taken and the invoice will
+          stay unpaid. Only one gateway collects at a time: switching one on switches the others off.
         </AlertDescription>
       </Alert>
 
@@ -93,18 +94,24 @@ function GatewayCard({
   const labels = PROVIDER_LABELS[gateway.provider] ?? { name: gateway.provider, keyLabel: "Key id", help: "" };
   const [keyId, setKeyId] = useState("");
   const [secret, setSecret] = useState("");
+  const [webhookId, setWebhookId] = useState("");
   const [removing, setRemoving] = useState(false);
+  // PayPal is the only gateway with a webhook id to keep: the others sign their events,
+  // so there is nothing to post back and nothing to store.
+  const needsWebhookId = gateway.provider === "paypal";
 
   const save = async () => {
     onError(null);
     // The secret is never read back, so it is sent only when it was typed: saving the
-    // key id alone must not wipe a secret that is already stored.
-    const values: { provider: string; key_id?: string; key_secret?: string } = { provider: gateway.provider };
+    // key id alone must not wipe a secret that is already stored. The webhook id is
+    // stored the same way, so it follows the same rule.
+    const values: { provider: string; key_id?: string; key_secret?: string; webhook_id?: string } = { provider: gateway.provider };
     if (keyId.trim() !== "") values.key_id = keyId.trim();
     if (secret.trim() !== "") values.key_secret = secret.trim();
+    if (needsWebhookId && webhookId.trim() !== "") values.webhook_id = webhookId.trim();
 
-    if (values.key_id === undefined && values.key_secret === undefined) {
-      onError("Enter a key id or a secret key before saving.");
+    if (values.key_id === undefined && values.key_secret === undefined && values.webhook_id === undefined) {
+      onError(needsWebhookId ? "Enter a client id, a secret key or a webhook id before saving." : "Enter a key id or a secret key before saving.");
       return;
     }
 
@@ -116,6 +123,7 @@ function GatewayCard({
       notify(`${labels.name} keys saved.`, { type: "success" });
       setKeyId("");
       setSecret("");
+      setWebhookId("");
     }
   };
 
@@ -126,7 +134,10 @@ function GatewayCard({
       onFailure: (failure) => onError(apiErrorMessage(failure, "Couldn't change that gateway.")),
     }));
     if (reqToSavePaymentGateway.fulfilled.match(action)) {
-      notify(checked ? `${labels.name} marked ready.` : `${labels.name} turned off.`, { type: "success" });
+      notify(
+        checked ? `Your invoices now collect through ${labels.name}.` : `${labels.name} turned off.`,
+        { type: "success" }
+      );
     }
   };
 
@@ -147,7 +158,15 @@ function GatewayCard({
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <KeyRound className="size-5 text-primary" aria-hidden /> {labels.name}
-          {gateway.configured ? <Badge variant="secondary">Keys saved</Badge> : <Badge variant="outline">Not set up</Badge>}
+          {/* "Collecting" is the state that matters to a reader, so it wins over
+              "keys saved": a gateway with keys that is switched off takes no money. */}
+          {gateway.active ? (
+            <Badge>Collecting</Badge>
+          ) : gateway.configured ? (
+            <Badge variant="secondary">Keys saved</Badge>
+          ) : (
+            <Badge variant="outline">Not set up</Badge>
+          )}
         </CardTitle>
         <CardDescription>{labels.help}</CardDescription>
       </CardHeader>
@@ -161,6 +180,32 @@ function GatewayCard({
             Secret key: {gateway.hasSecret ? "stored, and never shown again" : "not stored"}
           </p>
         </div>
+
+        {/* The webhook is what marks an invoice paid. Shown on every card, not only the
+            active one, because it has to be set up at the gateway BEFORE the first
+            payment — not after one has gone missing. */}
+        {gateway.webhookUrl && (
+          <div className="space-y-2 rounded-lg border p-3">
+            <Label htmlFor={`webhook-${gateway.provider}`}>Webhook address for {labels.name}</Label>
+            <Input
+              id={`webhook-${gateway.provider}`}
+              readOnly
+              value={gateway.webhookUrl}
+              className="font-mono text-xs"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <p className="text-sm text-muted-foreground">
+              Paste this into {labels.name}&apos;s dashboard as the webhook (or endpoint) URL. Without it, a client can
+              pay and the invoice will stay unpaid.
+            </p>
+            {!gateway.webhookReady && gateway.webhookBlockedReason && (
+              <Alert variant="destructive">
+                <AlertTitle>Payments won&apos;t be recorded automatically</AlertTitle>
+                <AlertDescription>{gateway.webhookBlockedReason}</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        )}
 
         {canManage && (
           <>
@@ -190,11 +235,38 @@ function GatewayCard({
               </p>
             </div>
 
+            {/* PayPal only. PayPal does not sign its webhooks, so each one is sent back
+                to PayPal to be checked — which needs the id PayPal gives the webhook you
+                create. Without it a PayPal payment has to be entered by hand. */}
+            {needsWebhookId && (
+              <div className="space-y-2">
+                <Label htmlFor={`webhook-id-${gateway.provider}`}>Webhook id</Label>
+                <Input
+                  id={`webhook-id-${gateway.provider}`}
+                  type="password"
+                  autoComplete="off"
+                  value={webhookId}
+                  placeholder={gateway.hasWebhookId ? "Leave blank to keep the stored webhook id" : "Letters and digits, as PayPal shows it"}
+                  disabled={isSaving}
+                  onChange={(event) => setWebhookId(event.target.value)}
+                />
+                <p className="text-sm text-muted-foreground">
+                  In your PayPal developer dashboard, add a webhook for the address above, then paste the id PayPal
+                  shows for it here. Stored encrypted and never shown again.
+                  {gateway.hasWebhookId ? " One is stored." : " None is stored yet, so PayPal payments must be entered by hand."}
+                </p>
+              </div>
+            )}
+
             <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
               <div className="min-w-0">
-                <Label htmlFor={`active-${gateway.provider}`}>Ready to use</Label>
+                <Label htmlFor={`active-${gateway.provider}`}>Collect through {labels.name}</Label>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Marks these keys as the ones to use once online payment is built.
+                  Your invoices will offer a payment link through {labels.name}. Switching this on switches off any
+                  other gateway.
+                  {needsWebhookId && !gateway.hasWebhookId
+                    ? " You can switch it on without a webhook id, but you will have to record each payment by hand."
+                    : ""}
                 </p>
               </div>
               <Switch

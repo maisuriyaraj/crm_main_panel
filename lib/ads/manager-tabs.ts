@@ -1,9 +1,10 @@
 import { pageRoutes } from "@/lib/constants";
 
-// The Ad Manager's tabs. All six the product asks for are here, including the
-// three whose feature has not been built: a tab that quietly disappears reads as
-// a missing feature, while one that leads to a not-found page reads as a broken
-// app. Each unbuilt tab opens a page that says plainly what is still to come.
+// The Ad Manager's tabs. All six the product asks for are here, and every one of
+// them now has its feature built. `built` is kept rather than removed because the
+// rule it encodes still holds for whatever comes next: a tab that quietly
+// disappears reads as a missing feature, while one that leads to a not-found page
+// reads as a broken app — so an unbuilt tab gets a page that says what is to come.
 export type AdManagerTabKey =
   | "campaigns"
   | "ad-sets"
@@ -29,13 +30,7 @@ export const AD_MANAGER_TABS: AdManagerTab[] = [
   { key: "ad-sets", label: "Ad Sets", route: pageRoutes.adsManagerAdSets, built: true },
   { key: "creatives", label: "Creatives", route: pageRoutes.adsManagerCreatives, built: true },
   { key: "audiences", label: "Audiences", route: pageRoutes.adsManagerAudiences, built: true },
-  {
-    key: "ab-testing",
-    label: "A/B testing",
-    route: pageRoutes.adsManagerAbTesting,
-    built: false,
-    blurb: "A/B testing runs two versions of an ad against each other and tells you which one did better.",
-  },
+  { key: "ab-testing", label: "A/B testing", route: pageRoutes.adsManagerAbTesting, built: true },
   { key: "analytics", label: "Analytics", route: pageRoutes.adsManagerAnalytics, built: true },
   // Not one of the product's six tabs either. It sits beside Connections because
   // it is about the same thing — what a connected platform is set up to do — and

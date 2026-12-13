@@ -13,12 +13,16 @@ import {
   mapInvoiceRowFromApi,
   mapInvoiceSummaryFromApi,
   mapInvoiceSummariesFromApi,
+  mapPaymentAttemptFromApi,
+  mapLateFeeFromApi,
 } from "@/lib/invoices/mappers";
 import {
   invoiceErrorMessage,
   type InvoiceAttachment,
   type InvoiceDetail,
   type InvoiceInput,
+  type InvoiceLateFee,
+  type InvoicePaymentAttempt,
   type InvoicePaymentMethod,
   type InvoiceRow,
   type InvoiceStatusFilter,
@@ -288,8 +292,10 @@ export interface RecordPaymentInput {
   note?: string | null;
 }
 
-// Manual recording only: there is no payment gateway (SRS BI-P4) and no
-// reversal. Partial amounts are allowed — part paid is a balance, not a status.
+// Recording a receipt by hand, for money that arrived outside the product — cash, a
+// cheque, a bank transfer. A payment taken through a gateway (BI-P4) is recorded by the
+// gateway's webhook instead and never comes through here. There is still no reversal.
+// Partial amounts are allowed — part paid is a balance, not a status.
 export const reqToRecordInvoicePayment = createAsyncThunk<
   InvoiceDetail,
   Partial<ThunkArg<{ id: string; values: RecordPaymentInput }, InvoiceDetail>>,
@@ -303,6 +309,76 @@ export const reqToRecordInvoicePayment = createAsyncThunk<
   } catch (error) {
     onFailure?.(error);
     return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't record that payment") });
+  }
+});
+
+// ─── BI-P4: online payment links ─────────────────────────────────────────────
+
+// Asks the gateway for a link and answers the attempt. **This is the only response in
+// the product that carries the payment URL**: it is never in a list, because anyone
+// holding it can pay the invoice. So a caller that wants to give it to somebody has to
+// take it from here.
+//
+// Creating a link moves no money and marks nothing paid. Only the gateway's own webhook
+// does that, which is why there is no "mark paid" thunk beside this one.
+export const reqToCreateInvoicePaymentLink = createAsyncThunk<
+  InvoicePaymentAttempt,
+  Partial<ThunkArg<{ id: string }, InvoicePaymentAttempt>>,
+  { rejectValue: { message: string } }
+>("invoices/createPaymentLink", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(`${path(String(data?.id))}/payment-links`, {});
+    const result = mapPaymentAttemptFromApi(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't create a payment link") });
+  }
+});
+
+// Withdrawing a link sent in error. The gateway is told where it can be, and the link is
+// marked withdrawn here either way: a link the tenant has asked to stop must not go on
+// being offered by our own screens because a gateway was unreachable.
+export const reqToCancelInvoicePaymentLink = createAsyncThunk<
+  InvoicePaymentAttempt,
+  Partial<ThunkArg<{ id: string; attemptId: string }, InvoicePaymentAttempt>>,
+  { rejectValue: { message: string } }
+>("invoices/cancelPaymentLink", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(
+      `${path(String(data?.id))}/payment-links/${String(data?.attemptId)}/cancel`,
+      {}
+    );
+    const result = mapPaymentAttemptFromApi(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't withdraw that payment link") });
+  }
+});
+
+// ─── BI-P6: waiving a late fee ───────────────────────────────────────────────
+
+// Answers the waived fee. A reason is required by the API: this reduces what a client
+// owes, so the decision has an owner and words.
+export const reqToWaiveInvoiceLateFee = createAsyncThunk<
+  InvoiceLateFee,
+  Partial<ThunkArg<{ id: string; feeId: string; reason: string }, InvoiceLateFee>>,
+  { rejectValue: { message: string } }
+>("invoices/waiveLateFee", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(
+      `${path(String(data?.id))}/late-fees/${String(data?.feeId)}/waive`,
+      { reason: data?.reason ?? "" }
+    );
+    const result = mapLateFeeFromApi(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: invoiceErrorMessage(error, "Couldn't waive that late fee") });
   }
 });
 
@@ -628,6 +704,34 @@ const invoicesSlice = createSlice({
         const saved = action.payload as InvoiceDetail;
         state.invoices = state.invoices.map((row) => (row.id === saved.id ? { ...row, ...saved } : row));
         if (state.activeInvoice?.id === saved.id) state.activeInvoice = saved;
+      });
+      builder.addCase(thunk.rejected, (state, action) => {
+        state.isActing = false;
+        state.error = (action.payload as { message?: string } | undefined)?.message || "An error occurred";
+      });
+    });
+
+    // BI-P4 and BI-P6's own actions. They share `isActing` with the lifecycle buttons
+    // above — each is a money action on an invoice that already exists — but **not**
+    // that group's `fulfilled` case, which assumes the payload is a whole invoice. These
+    // answer one row (an attempt, a fee), so folding them in would overwrite
+    // `activeInvoice` with a payment link.
+    //
+    // Nothing is merged into state here on purpose: each of these changes figures the
+    // server derives on read (what is owed, which actions are offered), so the screen
+    // reloads the invoice afterwards rather than this reducer trying to patch a
+    // consistent picture together from one row.
+    [
+      reqToCreateInvoicePaymentLink,
+      reqToCancelInvoicePaymentLink,
+      reqToWaiveInvoiceLateFee,
+    ].forEach((thunk) => {
+      builder.addCase(thunk.pending, (state) => {
+        state.isActing = true;
+        state.error = null;
+      });
+      builder.addCase(thunk.fulfilled, (state) => {
+        state.isActing = false;
       });
       builder.addCase(thunk.rejected, (state, action) => {
         state.isActing = false;

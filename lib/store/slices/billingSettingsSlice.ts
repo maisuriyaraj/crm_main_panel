@@ -93,7 +93,74 @@ export interface PaymentGateway {
   configured: boolean;
   keyIdMasked: string | null;
   hasSecret: boolean;
+  // PayPal only, and undefined for the others. PayPal signs nothing, so it is verified
+  // by posting each event back to PayPal with the endpoint id it issued — without that
+  // id saved, a PayPal payment cannot be recorded by itself. The id is never read back,
+  // only whether one is stored.
+  hasWebhookId?: boolean;
+  // Only one gateway collects at a time: switching one on switches the others off.
   active: boolean;
+  // BI-P4. The address to paste into the gateway's own dashboard, and whether OrbitOps
+  // can verify that gateway's webhooks on this deployment.
+  webhookUrl: string | null;
+  webhookReady: boolean;
+  webhookBlockedReason: string | null;
+}
+
+// ─── BI-P5: the SMS account reminder texts are sent from ─────────────────────
+
+export interface SmsSettings {
+  provider: string;
+  configured: boolean;
+  accountSidMasked: string | null;
+  hasAuthToken: boolean;
+  // Shown in full, unlike the token: the organization needs to check which number its
+  // clients see, and every client who gets a text sees it anyway.
+  fromNumber: string | null;
+  active: boolean;
+  // Whether a text could actually be sent right now. False while anything is missing,
+  // even with the switch on — which is what the reminders tab reads.
+  ready: boolean;
+  providers: string[];
+  note: string | null;
+  updatedAt: string | null;
+}
+
+// ─── BI-P5: when the organization chases an unpaid invoice ───────────────────
+
+export type ReminderKind = "before_due" | "on_due" | "after_due";
+
+export interface ReminderRule {
+  id: string;
+  kind: ReminderKind;
+  offsetDays: number;
+  channel: "email" | "sms";
+  active: boolean;
+  moment: string;
+  description: string;
+  // False for a text rule until this organization has saved its own SMS account: such a
+  // rule is kept and skipped rather than silently dropped or reported as sent.
+  deliverable: boolean;
+  notDeliverableReason: string | null;
+}
+
+// ─── BI-P6: what the organization charges for paying late ────────────────────
+
+export type LateFeeFrequency = "once" | "daily" | "monthly";
+
+export interface LateFeeRule {
+  enabled: boolean;
+  mode: "flat" | "percent";
+  amountMinor: number;
+  // Basis points: 150 is 1.5%.
+  percentBp: number;
+  frequency: LateFeeFrequency;
+  graceDays: number;
+  // The ceiling on one invoice's fees, as a percentage of its total; 0 is no ceiling.
+  maxPercentBp: number;
+  effective: boolean;
+  description: string;
+  currency: string;
 }
 
 interface BillingSettingsState {
@@ -102,8 +169,23 @@ interface BillingSettingsState {
   templates: EmailTemplate[];
   placeholders: Placeholder[];
   gateways: PaymentGateway[];
+  // BI-P5. Empty until the tab loads them; the server seeds the SRS's three (3 days
+  // before, on the due date, 7 days after) the first time an organization has none.
+  reminderRules: ReminderRule[];
+  // Whether this organization can deliver an SMS reminder: true once it has saved its
+  // own SMS account. Said by the server rather than worked out here, so the reminders
+  // tab and the job cannot disagree.
+  smsSupported: boolean;
+  // BI-P5. Null until the SMS tab loads it.
+  smsSettings: SmsSettings | null;
+  // BI-P6. Null until the tab loads it.
+  lateFeeRule: LateFeeRule | null;
   accounting: AccountingConnection[];
   syncItems: AccountingSyncItem[];
+  // GST e-invoicing (BI-X6): null until the tab has read it, so the tab can tell "not
+  // loaded" from "set up but switched off".
+  einvoicing: EinvoicingSettings | null;
+  einvoices: EinvoiceRow[];
   // Empty until the invoice feature can produce a document to push, which is what the
   // tab uses to explain why nothing syncs.
   syncableEntities: string[];
@@ -120,8 +202,14 @@ const initialState: BillingSettingsState = {
   templates: [],
   placeholders: [],
   gateways: [],
+  reminderRules: [],
+  smsSupported: false,
+  smsSettings: null,
+  lateFeeRule: null,
   accounting: [],
   syncItems: [],
+  einvoicing: null,
+  einvoices: [],
   syncableEntities: [],
   accountingNotes: [],
   isLoaded: false,
@@ -186,7 +274,62 @@ const mapGateway = (row: Row): PaymentGateway => ({
   configured: row.configured === true,
   keyIdMasked: text(row.key_id_masked),
   hasSecret: row.has_secret === true,
+  // Sent for PayPal only, so it is left undefined rather than false for the others:
+  // "this gateway has no webhook id" and "this gateway needs none" are different things.
+  ...(row.has_webhook_id === undefined ? {} : { hasWebhookId: row.has_webhook_id === true }),
   active: row.active === true,
+  // BI-P4. Where this gateway's webhook has to be pointed, and whether this deployment
+  // can verify it at all. Without a working webhook a client pays and the invoice is
+  // never marked paid, so the tab has to be able to say so.
+  webhookUrl: text(row.webhook_url),
+  webhookReady: row.webhook_ready === true,
+  webhookBlockedReason: text(row.webhook_blocked_reason),
+});
+
+const mapSmsSettings = (row: Row): SmsSettings => ({
+  provider: (row.provider as string) ?? "twilio",
+  configured: row.configured === true,
+  accountSidMasked: text(row.account_sid_masked),
+  hasAuthToken: row.has_auth_token === true,
+  fromNumber: text(row.from_number),
+  active: row.active === true,
+  ready: row.ready === true,
+  providers: Array.isArray((row.options as Row)?.providers) ? ((row.options as Row).providers as string[]) : [],
+  note: text(row.note),
+  updatedAt: text(row.updated_at),
+});
+
+// ─── BI-P5: the reminder schedule ────────────────────────────────────────────
+
+const mapReminderRule = (row: Row): ReminderRule => ({
+  id: String(row.id ?? ""),
+  kind: (row.kind ?? "before_due") as ReminderKind,
+  offsetDays: Number(row.offset_days ?? 0) || 0,
+  channel: (row.channel ?? "email") as "email" | "sms",
+  active: row.active === true,
+  moment: (row.moment as string) ?? "",
+  // In words, from the server, so every screen says the same thing about a moment.
+  description: (row.description as string) ?? "",
+  deliverable: row.deliverable === true,
+  notDeliverableReason: text(row.not_deliverable_reason),
+});
+
+// ─── BI-P6: the late fee rule ────────────────────────────────────────────────
+
+const mapLateFeeRule = (row: Row): LateFeeRule => ({
+  enabled: row.enabled === true,
+  mode: (row.mode ?? "percent") as "flat" | "percent",
+  amountMinor: Number(row.amount_minor ?? 0) || 0,
+  percentBp: Number(row.percent_bp ?? 0) || 0,
+  frequency: (row.frequency ?? "once") as LateFeeFrequency,
+  graceDays: Number(row.grace_days ?? 0) || 0,
+  maxPercentBp: Number(row.max_percent_bp ?? 0) || 0,
+  // Whether the rule as saved would actually charge anything: switched on but set to
+  // zero charges nobody, and the tab says so rather than letting a tenant believe fees
+  // are being applied.
+  effective: row.effective === true,
+  description: (row.description as string) ?? "",
+  currency: (row.currency as string) ?? "INR",
 });
 
 // ─── Company ─────────────────────────────────────────────────────────────────
@@ -407,6 +550,184 @@ export const reqToDeletePaymentGateway = createAsyncThunk<
   } catch (error) {
     onFailure?.(error);
     return rejectWithValue({ message: messageOf(error, "Couldn't remove those gateway keys") });
+  }
+});
+
+// ─── Invoice reminders (SRS 7.5, BI-P5) ──────────────────────────────────────
+
+// The organization's own schedule for chasing unpaid invoices. The server seeds the
+// SRS's three moments the first time there are none, so a tab that has never been
+// opened still shows a sensible schedule rather than an empty list.
+export const reqToGetReminderRules = createAsyncThunk<
+  { rules: ReminderRule[]; smsSupported: boolean },
+  Partial<ThunkArg<void, { rules: ReminderRule[]; smsSupported: boolean }>>,
+  { rejectValue: { message: string } }
+>("billingSettings/getReminderRules", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.get(apiRoutes.billingSettingsReminders);
+    const body = (response.data?.data ?? {}) as Row;
+    const result = {
+      rules: Array.isArray(body.rules) ? (body.rules as Row[]).map(mapReminderRule) : [],
+      smsSupported: body.sms_supported === true,
+    };
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't load your reminders") });
+  }
+});
+
+export const reqToCreateReminderRule = createAsyncThunk<
+  ReminderRule,
+  Partial<ThunkArg<{ kind: ReminderKind; offset_days?: number; channel?: string; active?: boolean }, ReminderRule>>,
+  { rejectValue: { message: string } }
+>("billingSettings/createReminderRule", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(apiRoutes.billingSettingsReminders, data ?? {});
+    const result = mapReminderRule(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't add that reminder") });
+  }
+});
+
+export const reqToUpdateReminderRule = createAsyncThunk<
+  ReminderRule,
+  Partial<ThunkArg<{ id: string; kind?: ReminderKind; offset_days?: number; channel?: string; active?: boolean }, ReminderRule>>,
+  { rejectValue: { message: string } }
+>("billingSettings/updateReminderRule", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const { id, ...values } = data ?? { id: "" };
+    const response = await Axios.patch(`${apiRoutes.billingSettingsReminders}/${id}`, values);
+    const result = mapReminderRule(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't change that reminder") });
+  }
+});
+
+// The rule goes; what it already sent stays on each invoice's record. Answers the id so
+// the reducer can drop the row without reloading the list.
+export const reqToDeleteReminderRule = createAsyncThunk<
+  { id: string },
+  Partial<ThunkArg<{ id: string }, { id: string }>>,
+  { rejectValue: { message: string } }
+>("billingSettings/deleteReminderRule", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    await Axios.delete(`${apiRoutes.billingSettingsReminders}/${data?.id}`);
+    const result = { id: String(data?.id ?? "") };
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't remove that reminder") });
+  }
+});
+
+// ─── Late fees (SRS 7.5, BI-P6) ──────────────────────────────────────────────
+
+export const reqToGetLateFeeRule = createAsyncThunk<
+  LateFeeRule,
+  Partial<ThunkArg<void, LateFeeRule>>,
+  { rejectValue: { message: string } }
+>("billingSettings/getLateFeeRule", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.get(apiRoutes.billingSettingsLateFee);
+    const result = mapLateFeeRule(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't load your late fee rule") });
+  }
+});
+
+// Switching this on starts charging clients money unattended, which is why the tab
+// confirms it rather than saving on a toggle.
+export const reqToSaveLateFeeRule = createAsyncThunk<
+  LateFeeRule,
+  Partial<ThunkArg<{
+    late_fee_enabled?: boolean;
+    late_fee_mode?: string;
+    late_fee_amount_minor?: number;
+    late_fee_percent_bp?: number;
+    late_fee_frequency?: string;
+    late_fee_grace_days?: number;
+    late_fee_max_percent_bp?: number;
+  }, LateFeeRule>>,
+  { rejectValue: { message: string } }
+>("billingSettings/saveLateFeeRule", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.put(apiRoutes.billingSettingsLateFee, data ?? {});
+    const result = mapLateFeeRule(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't save your late fee rule") });
+  }
+});
+
+// ─── BI-P5: the SMS account ──────────────────────────────────────────────────
+// The auth token is written only, never read back, so a save sends it only when it was
+// typed — the same rule the payment gateway keys follow.
+
+export const reqToGetSmsSettings = createAsyncThunk<
+  SmsSettings,
+  Partial<ThunkArg<void, SmsSettings>>,
+  { rejectValue: { message: string } }
+>("billingSettings/getSmsSettings", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.get(apiRoutes.billingSettingsSms);
+    const result = mapSmsSettings(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't load your SMS settings") });
+  }
+});
+
+export const reqToSaveSmsSettings = createAsyncThunk<
+  SmsSettings,
+  Partial<ThunkArg<{
+    provider?: string;
+    account_sid?: string;
+    auth_token?: string;
+    from_number?: string;
+    active?: boolean;
+  }, SmsSettings>>,
+  { rejectValue: { message: string } }
+>("billingSettings/saveSmsSettings", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.put(apiRoutes.billingSettingsSms, data ?? {});
+    const result = mapSmsSettings(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't save your SMS settings") });
+  }
+});
+
+export const reqToDeleteSmsSettings = createAsyncThunk<
+  SmsSettings,
+  Partial<ThunkArg<void, SmsSettings>>,
+  { rejectValue: { message: string } }
+>("billingSettings/deleteSmsSettings", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.delete(apiRoutes.billingSettingsSms);
+    const result = mapSmsSettings(response.data?.data ?? {});
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't remove your SMS settings") });
   }
 });
 
@@ -634,6 +955,209 @@ export const reqToRetryAccountingSync = createAsyncThunk<
   }
 });
 
+// ─── GST e-invoicing (SRS 7.6, BI-X6) ───────────────────────────────────────
+//
+// The organization's own registration on the Indian GST portal. The IRP credentials are
+// write-only here as well as on the server: each field says whether it is stored and
+// stays blank, so saving a username alone cannot wipe the password.
+
+export interface EinvoicingSettings {
+  enabled: boolean;
+  provider: string;
+  gstin: string | null;
+  gstinValid: boolean | null;
+  // Per credential field: "set" or "missing". A value is never returned.
+  credentials: Record<string, string>;
+  credentialsComplete: boolean;
+  credentialsMissing: string[];
+  autoSubmit: boolean;
+  minimumInvoiceTotalMinor: number | null;
+  // Whether an invoice sent right now would actually be registered.
+  ready: boolean;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  lastErrorCode: string | null;
+  counts: Record<string, number>;
+  options: {
+    providers: { value: string; label: string }[];
+    credentialFields: string[];
+    cancelReasons: { code: string; label: string }[];
+    cancelWindowHours: number;
+  };
+  notes: string[];
+}
+
+export interface EinvoiceRow {
+  status: string;
+  irn: string | null;
+  ackNo: string | null;
+  ackDate: string | null;
+  signedQrCode: string | null;
+  attempts: number;
+  lastError: string | null;
+  lastErrorCode: string | null;
+  portalErrors: { code: string | null; message: string }[] | null;
+  registeredAt: string | null;
+  cancelledAt: string | null;
+  canCancel: boolean;
+  invoice: {
+    id: string;
+    invoiceNumber: string | null;
+    issueDate: string | null;
+    totalMinor: number;
+    currency: string;
+    status: string;
+  } | null;
+}
+
+const mapEinvoiceRecord = (row: Row) => ({
+  status: (row.status as string) ?? "pending",
+  irn: text(row.irn),
+  ackNo: text(row.ack_no),
+  ackDate: text(row.ack_date),
+  signedQrCode: text(row.signed_qr_code),
+  attempts: num(row.attempts),
+  lastError: text(row.last_error),
+  lastErrorCode: text(row.last_error_code),
+  portalErrors: Array.isArray(row.portal_errors)
+    ? (row.portal_errors as { code: string | null; message: string }[])
+    : null,
+  registeredAt: text(row.registered_at),
+  cancelledAt: text(row.cancelled_at),
+  canCancel: row.can_cancel === true,
+});
+
+const mapEinvoicing = (row: Row): EinvoicingSettings => {
+  const options = (row.options ?? {}) as Row;
+  return {
+    enabled: row.enabled === true,
+    provider: (row.provider as string) ?? "sandbox",
+    gstin: text(row.gstin),
+    gstinValid: typeof row.gstin_valid === "boolean" ? row.gstin_valid : null,
+    credentials: (row.credentials as Record<string, string>) ?? {},
+    credentialsComplete: row.credentials_complete === true,
+    credentialsMissing: (row.credentials_missing as string[]) ?? [],
+    autoSubmit: row.auto_submit === true,
+    minimumInvoiceTotalMinor:
+      row.minimum_invoice_total_minor === null || row.minimum_invoice_total_minor === undefined
+        ? null
+        : num(row.minimum_invoice_total_minor),
+    ready: row.ready === true,
+    lastCheckedAt: text(row.last_checked_at),
+    lastError: text(row.last_error),
+    lastErrorCode: text(row.last_error_code),
+    counts: (row.counts as Record<string, number>) ?? {},
+    options: {
+      providers: (options.providers as { value: string; label: string }[]) ?? [],
+      credentialFields: (options.credential_fields as string[]) ?? [],
+      cancelReasons: (options.cancel_reasons as { code: string; label: string }[]) ?? [],
+      cancelWindowHours: num(options.cancel_window_hours),
+    },
+    notes: (row.notes as string[]) ?? [],
+  };
+};
+
+export const reqToGetEinvoicing = createAsyncThunk<
+  EinvoicingSettings,
+  Partial<ThunkArg<null, EinvoicingSettings>>,
+  { rejectValue: { message: string } }
+>("billingSettings/getEinvoicing", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.get(apiRoutes.billingSettingsEinvoicing);
+    const result = mapEinvoicing((response.data?.data ?? {}) as Row);
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't load your e-invoicing settings") });
+  }
+});
+
+export const reqToUpdateEinvoicing = createAsyncThunk<
+  EinvoicingSettings,
+  Partial<ThunkArg<Record<string, unknown>, EinvoicingSettings>>,
+  { rejectValue: { message: string } }
+>("billingSettings/updateEinvoicing", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.put(apiRoutes.billingSettingsEinvoicing, data ?? {});
+    const result = mapEinvoicing((response.data?.data ?? {}) as Row);
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't save your e-invoicing settings") });
+  }
+});
+
+export const reqToTestEinvoicing = createAsyncThunk<
+  { ok: boolean; message: string },
+  Partial<ThunkArg<null, { ok: boolean; message: string }>>,
+  { rejectValue: { message: string } }
+>("billingSettings/testEinvoicing", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(apiRoutes.billingSettingsEinvoicingTest);
+    const body = (response.data?.data ?? {}) as Row;
+    const result = {
+      ok: body.ok === true,
+      message: (body.message as string) ?? "The GST portal accepted those credentials.",
+    };
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "The GST portal refused the connection") });
+  }
+});
+
+export const reqToGetEinvoices = createAsyncThunk<
+  EinvoiceRow[],
+  Partial<ThunkArg<{ status?: string } | null, EinvoiceRow[]>>,
+  { rejectValue: { message: string } }
+>("billingSettings/getEinvoices", async ({ data, onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const params: Record<string, string> = {};
+    if (data?.status) params.status = data.status;
+    const response = await Axios.get(apiRoutes.billingSettingsEinvoicingInvoices, { params });
+    const result = ((response.data?.data ?? []) as Row[]).map((row) => {
+      const invoice = (row.invoice ?? null) as Row | null;
+      return {
+        ...mapEinvoiceRecord(row),
+        invoice: invoice
+          ? {
+              id: String(invoice.id ?? ""),
+              invoiceNumber: text(invoice.invoice_number),
+              issueDate: text(invoice.issue_date),
+              totalMinor: num(invoice.total_minor),
+              currency: (invoice.currency as string) ?? "INR",
+              status: (invoice.status as string) ?? "",
+            }
+          : null,
+      };
+    });
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't load your registered invoices") });
+  }
+});
+
+export const reqToRetryEinvoices = createAsyncThunk<
+  { queued: number },
+  Partial<ThunkArg<null, { queued: number }>>,
+  { rejectValue: { message: string } }
+>("billingSettings/retryEinvoices", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
+  try {
+    const response = await Axios.post(apiRoutes.billingSettingsEinvoicingRetry);
+    const result = { queued: num((response.data?.data as Row)?.queued) };
+    onSuccess?.(result);
+    return result;
+  } catch (error) {
+    onFailure?.(error);
+    return rejectWithValue({ message: messageOf(error, "Couldn't send those invoices again") });
+  }
+});
+
 const billingSettingsSlice = createSlice({
   name: "billingSettings",
   initialState,
@@ -752,7 +1276,77 @@ const billingSettingsSlice = createSlice({
       builder.addCase(thunk.fulfilled, (state, action) => {
         state.isSaving = false;
         const saved = action.payload as PaymentGateway;
-        state.gateways = state.gateways.map((row) => (row.provider === saved.provider ? saved : row));
+        state.gateways = state.gateways.map((row) => {
+          if (row.provider === saved.provider) return saved;
+          // Only one gateway collects at a time (BI-P4): the server switches the others
+          // off as one is switched on, so they are switched off here too. Without this
+          // the tab would show two gateways marked ready until the next reload — and
+          // which one actually collects is not a thing to leave a tenant guessing about.
+          return saved.active && row.active ? { ...row, active: false } : row;
+        });
+      });
+    });
+
+    // ─── BI-P5's reminder schedule ───────────────────────────────────────────
+    builder.addCase(reqToGetReminderRules.fulfilled, (state, action) => {
+      state.reminderRules = action.payload.rules;
+      state.smsSupported = action.payload.smsSupported;
+    });
+    builder.addCase(reqToCreateReminderRule.fulfilled, (state, action) => {
+      state.isSaving = false;
+      state.reminderRules = [...state.reminderRules, action.payload];
+    });
+    builder.addCase(reqToUpdateReminderRule.fulfilled, (state, action) => {
+      state.isSaving = false;
+      const saved = action.payload;
+      state.reminderRules = state.reminderRules.map((row) => (row.id === saved.id ? saved : row));
+    });
+    builder.addCase(reqToDeleteReminderRule.fulfilled, (state, action) => {
+      state.isSaving = false;
+      state.reminderRules = state.reminderRules.filter((row) => row.id !== action.payload.id);
+    });
+
+    // ─── BI-P6's late fee rule ───────────────────────────────────────────────
+    builder.addCase(reqToGetLateFeeRule.fulfilled, (state, action) => {
+      state.lateFeeRule = action.payload;
+    });
+    builder.addCase(reqToSaveLateFeeRule.fulfilled, (state, action) => {
+      state.isSaving = false;
+      state.lateFeeRule = action.payload;
+    });
+
+    // BI-P5. `smsSupported` is kept in step with the saved account, so switching SMS on
+    // clears the reminders tab's "email only" notice without reloading that tab — the
+    // two read the same thing and must not disagree.
+    builder.addCase(reqToGetSmsSettings.fulfilled, (state, action) => {
+      state.smsSettings = action.payload;
+      state.smsSupported = action.payload.ready;
+    });
+    [reqToSaveSmsSettings, reqToDeleteSmsSettings].forEach((thunk) => {
+      builder.addCase(thunk.fulfilled, (state, action) => {
+        state.isSaving = false;
+        state.smsSettings = action.payload;
+        state.smsSupported = action.payload.ready;
+      });
+    });
+
+    // The pending/rejected halves of the writes above, so a failure clears the
+    // spinner and shows its message like every other save on this screen.
+    [
+      reqToCreateReminderRule,
+      reqToUpdateReminderRule,
+      reqToDeleteReminderRule,
+      reqToSaveLateFeeRule,
+      reqToSaveSmsSettings,
+      reqToDeleteSmsSettings,
+    ].forEach((thunk) => {
+      builder.addCase(thunk.pending, (state) => {
+        state.isSaving = true;
+        state.error = null;
+      });
+      builder.addCase(thunk.rejected, (state, action) => {
+        state.isSaving = false;
+        state.error = (action.payload as { message?: string } | undefined)?.message || "An error occurred";
       });
     });
     builder.addCase(reqToGetAccounting.pending, (state) => {
@@ -797,6 +1391,46 @@ const billingSettingsSlice = createSlice({
         state.isSaving = false;
         const saved = action.payload as AccountingConnection;
         state.accounting = state.accounting.map((row) => (row.provider === saved.provider ? { ...saved, counts: row.counts } : row));
+      });
+    });
+
+    // GST e-invoicing (BI-X6). The read fills the tab; saving replaces the whole
+    // settings object, because the server answers with the saved state and the
+    // credential fields' "set"/"missing" flags move with it.
+    builder.addCase(reqToGetEinvoicing.pending, (state) => {
+      state.isLoading = true;
+      state.error = null;
+    });
+    builder.addCase(reqToGetEinvoicing.fulfilled, (state, action) => {
+      state.isLoading = false;
+      state.einvoicing = action.payload;
+    });
+    builder.addCase(reqToGetEinvoicing.rejected, (state, action) => {
+      state.isLoading = false;
+      state.error = (action.payload as { message?: string } | undefined)?.message || "An error occurred";
+    });
+
+    builder.addCase(reqToGetEinvoices.fulfilled, (state, action) => {
+      state.einvoices = action.payload;
+    });
+
+    [reqToUpdateEinvoicing, reqToTestEinvoicing, reqToRetryEinvoices].forEach((thunk) => {
+      builder.addCase(thunk.pending, (state) => {
+        state.isSaving = true;
+        state.error = null;
+      });
+      builder.addCase(thunk.rejected, (state, action) => {
+        state.isSaving = false;
+        state.error = (action.payload as { message?: string } | undefined)?.message || "An error occurred";
+      });
+    });
+    builder.addCase(reqToUpdateEinvoicing.fulfilled, (state, action) => {
+      state.isSaving = false;
+      state.einvoicing = action.payload;
+    });
+    [reqToTestEinvoicing, reqToRetryEinvoices].forEach((thunk) => {
+      builder.addCase(thunk.fulfilled, (state) => {
+        state.isSaving = false;
       });
     });
   },

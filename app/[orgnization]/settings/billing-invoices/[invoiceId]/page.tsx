@@ -60,6 +60,15 @@ import { NoAccess } from "@/components/auth/no-access";
 import { CreditLimitWarning } from "@/components/billing/credit-limit-warning";
 import { InvoiceAttachments } from "@/components/billing/invoice-attachments";
 import { InvoicePaymentDialog } from "@/components/billing/invoice-payment-dialog";
+import { amountStillOwed, CreditedNote } from "@/components/billing/invoice-credit-note";
+import { CreditNoteDialog } from "@/components/billing/credit-note-dialog";
+import { InvoiceCreditNotes } from "@/components/billing/invoice-credit-notes";
+import { InvoiceEinvoice } from "@/components/billing/invoice-einvoice";
+// SRS 7.5 (BI-P4 to BI-P6). Each draws nothing when it has nothing to say, so an
+// invoice that was paid on time with no online link looks exactly as it did before.
+import { InvoicePaymentLinks } from "@/components/billing/invoice-payment-links";
+import { InvoiceLateFees } from "@/components/billing/invoice-late-fees";
+import { InvoiceReminders } from "@/components/billing/invoice-reminders";
 import { InvoiceStatusBadge, PartlyPaidNote, ViewedBadge } from "@/components/billing/invoice-status-badge";
 import { InvoiceTotals } from "@/components/billing/invoice-totals";
 import { InvoiceVersionHistory } from "@/components/billing/invoice-version-history";
@@ -118,6 +127,14 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
   const [downloading, setDownloading] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [receipting, setReceipting] = useState(false);
+  const [creditDialogOpen, setCreditDialogOpen] = useState(false);
+
+  // Re-read the invoice after a credit note is issued or deleted: the credited figure,
+  // what is still owed and the badge are all the invoice's own, worked out by the
+  // server, so the only correct way to refresh them is to ask for the invoice again.
+  const reloadInvoice = () => {
+    if (invoiceId) dispatch(reqToGetInvoice({ data: { id: invoiceId } }));
+  };
 
   useEffect(() => {
     if (invoiceId) dispatch(reqToGetInvoice({ data: { id: invoiceId } }));
@@ -164,6 +181,8 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
   const canDelete = can("invoices.delete");
   const canRecordPayment = can("invoices.record_payment");
   const canCreate = can("invoices.create");
+  // Drafting a credit note is its own permission, separate from issuing one.
+  const canCreditNotes = can("credit_notes.create");
 
   const late = invoice.status === "overdue" ? daysOverdue(invoice.dueDate) : 0;
 
@@ -305,6 +324,15 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
 
   const blocking = invoice.warnings.filter((warning) => warning.blocking);
 
+  // What is left to credit. Only an invoice the client is holding can be credited at
+  // all, and only up to its total less whatever has already been credited — the server
+  // refuses anything beyond that, so the button follows the same rule.
+  const creditableStatus =
+    invoice.status === "sent" || invoice.status === "paid" || invoice.status === "overdue";
+  const creditableMinor = creditableStatus
+    ? Math.max(0, invoice.totalMinor - invoice.creditedMinor)
+    : 0;
+
   return (
     <div className="flex flex-col gap-4 p-6">
       {/* Heading */}
@@ -312,7 +340,11 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-2xl font-semibold">{invoice.invoiceNumber ?? "Draft invoice"}</h1>
-            <InvoiceStatusBadge status={invoice.status} />
+            {/* The server's own badge status, which may be "Partly paid" or
+                "Credited" — neither of which is a stored status. Drawing
+                `invoice.status` here would say "Sent" where the list says
+                "Credited" about the same invoice. */}
+            <InvoiceStatusBadge status={invoice.displayStatus} />
             <ViewedBadge invoice={invoice} />
             {invoice.version > 1 && (
               <span className="text-xs text-muted-foreground">Revision {invoice.version}</span>
@@ -323,6 +355,10 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
               The list says so beside the total; without this the detail screen was
               the one place that didn't. */}
           <PartlyPaidNote invoice={invoice} className="mt-1" />
+          {/* What credit notes have taken off, when any have. Shown beside the
+              payment note rather than instead of it: an invoice can be part paid
+              and part credited at once, and both facts matter. */}
+          <CreditedNote invoice={invoice} className="mt-1" />
           <p className="text-sm text-muted-foreground">
             {invoice.client ? (
               <>
@@ -437,6 +473,16 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
             </Button>
           )}
 
+          {/* Only for an invoice the client is actually holding, and only while
+              something is left to credit — crediting a draft is meaningless and the
+              server refuses it, so no button is offered for one. */}
+          {canCreditNotes && creditableMinor > 0 && (
+            <Button variant="outline" onClick={() => setCreditDialogOpen(true)}>
+              <ReceiptText className="mr-2 size-4" aria-hidden />
+              Create credit note
+            </Button>
+          )}
+
           {canVoid && invoice.actions.void && (
             <Button variant="outline" onClick={() => setVoidOpen(true)}>
               <Ban className="mr-2 size-4" aria-hidden />
@@ -514,7 +560,11 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
           <CircleAlert className="size-4" aria-hidden />
           <AlertTitle>{late === 1 ? "1 day overdue" : `${late} days overdue`}</AlertTitle>
           <AlertDescription>
-            {formatMinor(invoice.balanceMinor, invoice.currency)} is still owed. Was due {formatDate(invoice.dueDate)}.
+            {/* What is left once credit notes are off, not the stored balance: a
+                credited invoice saying the full amount "is still owed" would be
+                plainly wrong to anybody who had just credited it. */}
+            {formatMinor(amountStillOwed(invoice), invoice.currency)} is still owed. Was due{" "}
+            {formatDate(invoice.dueDate)}.
           </AlertDescription>
         </Alert>
       )}
@@ -686,23 +736,82 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
                     <span className="text-muted-foreground">Paid so far</span>
                     <span className="tabular-nums">{formatMinor(invoice.amountPaidMinor, invoice.currency)}</span>
                   </div>
+                  {/* BI-P6. `totalDueMinor` is the invoice less its receipts, less its
+                      credit notes, plus its unwaived late fees — the figure the client
+                      actually owes, and the one the client's own invoice page shows. The
+                      fee line is spelled out beside it rather than folded in silently:
+                      an amount larger than the invoice with no explanation reads as a
+                      mistake. */}
+                  {invoice.hasLateFees && (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Late fees</span>
+                      <span className="tabular-nums">
+                        + {formatMinor(invoice.lateFeeMinor, invoice.currency)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between font-medium">
                     <span>Still owed</span>
-                    <span className="tabular-nums">{formatMinor(invoice.balanceMinor, invoice.currency)}</span>
+                    <span className="tabular-nums">{formatMinor(invoice.totalDueMinor, invoice.currency)}</span>
                   </div>
                 </>
               )}
 
-              {/* The two dead ends, said plainly rather than left to be
-                  discovered: both are other features that are not built. */}
-              {!invoice.paymentGatewayAvailable && (
-                <p className="text-xs text-muted-foreground">
-                  OrbitOps doesn&apos;t collect payments — there is no payment link or gateway yet, so payments are
-                  written down here after they arrive. A recorded payment also can&apos;t be reversed yet.
-                </p>
+              {/* An invoice nobody has part paid still owes late fees, and the block
+                  above only draws once a payment exists — so the fees get their own
+                  line here when there is no payment history to hang them on. */}
+              {invoice.amountPaidMinor === 0 && invoice.hasLateFees && (
+                <>
+                  <Separator />
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Late fees</span>
+                    <span className="tabular-nums">+ {formatMinor(invoice.lateFeeMinor, invoice.currency)}</span>
+                  </div>
+                  <div className="flex justify-between font-medium">
+                    <span>Still owed</span>
+                    <span className="tabular-nums">{formatMinor(invoice.totalDueMinor, invoice.currency)}</span>
+                  </div>
+                </>
               )}
+
+              {/* The one dead end left here. Online payment is built (BI-P4) and has
+                  its own card below; reversing a recorded payment still has no route. */}
+              <p className="text-xs text-muted-foreground">
+                A payment written down here can&apos;t be reversed yet, so check the amount before saving it.
+              </p>
             </CardContent>
           </Card>
+
+          {/* BI-P4. Draws nothing when no gateway is on and no link was ever made, so
+              an invoice that never used online payment looks exactly as it did. */}
+          <InvoicePaymentLinks
+            invoiceId={invoice.id}
+            attempts={invoice.paymentAttempts}
+            canCreate={canRecordPayment && invoice.actions.createPaymentLink}
+            gatewayAvailable={invoice.paymentGatewayAvailable}
+            onChanged={reloadInvoice}
+          />
+
+          {/* BI-P6. Draws nothing until a fee has actually been charged. */}
+          <InvoiceLateFees
+            invoiceId={invoice.id}
+            lateFees={invoice.lateFees}
+            chargedMinor={invoice.chargedMinor}
+            currency={invoice.currency}
+            canWaive={canRecordPayment}
+            onChanged={reloadInvoice}
+          />
+
+          {/* BI-P5. Draws nothing until a reminder has actually gone out. */}
+          <InvoiceReminders reminders={invoice.reminders} />
+
+          {/* Draws nothing at all until this invoice has a credit note, so an
+              invoice that has never been credited looks exactly as it did. */}
+          <InvoiceCreditNotes invoiceId={invoice.id} onChanged={reloadInvoice} />
+
+          {/* BI-X6. Draws nothing at all unless this organization registers its
+              invoices on the Indian GST portal. */}
+          <InvoiceEinvoice invoiceId={invoice.id} canSubmit={canSend} />
 
           <Card>
             <CardHeader>
@@ -760,6 +869,7 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
               newInvoiceTotalMinor={invoice.totalMinor}
               currentOutstandingMinor={invoice.credit.outstandingMinor}
               showWhenWithin
+              excludedCurrencies={invoice.credit.excludedCurrencies}
             />
           )}
 
@@ -778,6 +888,27 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
               {invoice.paidAt && <Fact label="Paid" value={formatDateTime(invoice.paidAt)} />}
               {invoice.voidedAt && <Fact label="Voided" value={formatDateTime(invoice.voidedAt)} />}
               {invoice.financialYear && <Fact label="Financial year" value={invoice.financialYear} />}
+              {/* BI-X4. Shown only on a foreign-currency invoice, because on one in
+                  the organization's own currency there is nothing to convert. Said as
+                  reporting-only, since nothing on the invoice is worked out from it. */}
+              {invoice.exchangeRate !== null && (
+                <Fact
+                  label="Exchange rate"
+                  value={`1 ${invoice.currency} = ${invoice.exchangeRate} ${invoice.baseCurrency}`}
+                />
+              )}
+              {invoice.baseTotalMinor !== null && (
+                <Fact
+                  label={`Total in ${invoice.baseCurrency} when sent`}
+                  value={formatMinor(invoice.baseTotalMinor, invoice.baseCurrency)}
+                />
+              )}
+              {invoice.exchangeRate !== null && (
+                <p className="pt-1 text-xs text-muted-foreground">
+                  The rate is kept for your reporting only. Every figure on this invoice
+                  is in {invoice.currency}, and none of them is worked out from it.
+                </p>
+              )}
               {!invoice.pdfReady && invoice.sentAt && (
                 <p className="pt-1 text-xs text-muted-foreground">
                   The PDF is being made in the background. It appears here a moment after an invoice is sent.
@@ -787,6 +918,19 @@ function InvoiceWorkspace({ invoiceId, orgSlug }: { invoiceId: string; orgSlug: 
           </Card>
         </div>
       </div>
+
+      <CreditNoteDialog
+        invoice={invoice}
+        open={creditDialogOpen}
+        onOpenChange={setCreditDialogOpen}
+        onCreated={(created) => {
+          notify(
+            `Credit note saved as a draft for ${formatMinor(created.totalMinor, created.currency)}. It credits nothing until you issue it.`,
+            { type: "success" },
+          );
+          reloadInvoice();
+        }}
+      />
 
       <InvoicePaymentDialog
         open={paymentOpen}

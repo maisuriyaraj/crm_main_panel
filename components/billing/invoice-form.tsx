@@ -30,6 +30,8 @@ import {
   isCreditLimitRefusal,
   majorToMinor,
   parseQuantity,
+  PLAN_CURRENCIES,
+  PLAN_CURRENCY_LABEL,
   type CreditLimitRefusal,
   type InvoiceDetail,
 } from "@/lib/invoices/types";
@@ -39,12 +41,20 @@ import { buildOrgRoute, invoiceRoute } from "@/lib/constants";
 import { ClientPicker } from "@/components/billing/client-picker";
 import { CreditLimitWarning } from "@/components/billing/credit-limit-warning";
 import { InvoiceLineItems, type LineError } from "@/components/billing/invoice-line-items";
+import { InvoiceTemplatePicker } from "@/components/billing/invoice-template-picker";
 import { InvoiceTotals } from "@/components/billing/invoice-totals";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -91,7 +101,7 @@ export function InvoiceForm({ invoice }: { invoice?: InvoiceDetail }) {
   const writesVersion = invoice?.actions.editWritesVersion === true;
 
   const [values, setValues] = useState<InvoiceFormValues>(() =>
-    invoice ? invoiceToFormValues(invoice) : emptyInvoiceForm(),
+    invoice ? invoiceToFormValues(invoice) : emptyInvoiceForm(company?.defaultCurrency ?? null),
   );
   // The client as picked, for the due date and the credit limit. On an edit it
   // starts as the one already on the invoice.
@@ -125,6 +135,9 @@ export function InvoiceForm({ invoice }: { invoice?: InvoiceDetail }) {
   // BI-CL3: the credit-limit refusal, with the server's own figures, and what to
   // do once somebody says go ahead anyway.
   const [overLimit, setOverLimit] = useState<{ refusal: CreditLimitRefusal; invoiceId: string } | null>(null);
+  // Whether the currency control has been opened on an invoice that is in the
+  // organization's own currency. Nothing is hidden once the invoice is foreign.
+  const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
 
   // The seller's details and the organization's tax rates. Both are read once:
   // the GST split needs the seller's state, and the lines need the rate list.
@@ -143,7 +156,53 @@ export function InvoiceForm({ invoice }: { invoice?: InvoiceDetail }) {
     }
   }, [isEdit, values.issueDate]);
 
-  const currency = invoice?.currency ?? company?.defaultCurrency ?? "INR";
+  // The seller's details are fetched after the first render, so a new invoice starts
+  // with an empty currency and fills in once they arrive. Only ever filled in while it
+  // is still empty, so this can never overwrite a currency somebody picked.
+  useEffect(() => {
+    if (!isEdit && !values.currency && company?.defaultCurrency) {
+      setValues((current) =>
+        current.currency ? current : { ...current, currency: company.defaultCurrency },
+      );
+    }
+  }, [company?.defaultCurrency, isEdit, values.currency]);
+
+  // The organization's own currency: what an invoice is in unless somebody says
+  // otherwise, and what an exchange rate is a rate INTO.
+  const baseCurrency = company?.defaultCurrency ?? "INR";
+  // What this invoice is actually in. The form's own value while it is a draft being
+  // typed; on a sent invoice the stored one, which can no longer change.
+  const currency = values.currency || invoice?.currency || baseCurrency;
+  const isForeignCurrency = !!currency && currency !== baseCurrency;
+  // Currency and rate are part of what the client is holding, so they are fixed once
+  // the invoice has gone out — the same rule as the invoice number. Trying anyway is
+  // refused with INVOICE_CURRENCY_FIXED, so the fields are locked rather than letting
+  // somebody type into them and be told no.
+  const currencyLocked = isEdit && !!invoice?.sentAt;
+
+  // What is wrong with the rate box, in the same two cases the server refuses:
+  // a foreign currency with no usable rate (INVOICE_EXCHANGE_RATE_REQUIRED), and the
+  // organization's own currency with a rate typed anyway (INVOICE_EXCHANGE_RATE_NOT_NEEDED,
+  // which is a refusal rather than a shrug, so the box must be cleared).
+  // Shown when this invoice already is in another currency (so the figures need
+  // explaining), or when somebody asked to change it. An organization that only bills
+  // at home never sees the control, just the quiet link that opens it.
+  const showCurrencyPicker = isForeignCurrency || currencyPickerOpen;
+
+  const rateTyped = String(values.exchangeRate).replace(/,/g, "").trim();
+  const rateNumber = rateTyped ? Number(rateTyped) : null;
+  const exchangeRateProblem: string | null = (() => {
+    if (isForeignCurrency) {
+      if (!rateTyped) return `Enter how many ${baseCurrency} one ${currency} is worth.`;
+      if (rateNumber === null || !Number.isFinite(rateNumber)) return "That doesn't read as a number.";
+      if (rateNumber <= 0) return "The rate has to be more than zero.";
+      return null;
+    }
+    if (rateTyped) {
+      return `This invoice is in ${baseCurrency}, your own currency, so it takes no exchange rate. Clear this box.`;
+    }
+    return null;
+  })();
   // A client with no terms of its own falls back to the organization's default,
   // then to the SRS's 30 days — the same chain the server follows.
   const fallbackTermDays = company?.defaultPaymentTermsDays ?? 30;
@@ -290,8 +349,17 @@ export function InvoiceForm({ invoice }: { invoice?: InvoiceDetail }) {
       setFormError("Add at least one line before saving.");
       return;
     }
+    // The same rule the server applies, said here so the person is told in the field
+    // rather than by a refused save. The server still checks it: this is the courtesy,
+    // not the guard.
+    if (!currencyLocked && exchangeRateProblem) {
+      setFieldErrors({ exchange_rate: exchangeRateProblem });
+      return;
+    }
 
-    const body = mapInvoiceFormToApi(values);
+    // A sent invoice's currency and rate are fixed, so they are left out of the patch
+    // rather than sent back unchanged — the server refuses them either way.
+    const body = mapInvoiceFormToApi(values, { baseCurrency, omitCurrency: currencyLocked });
 
     const saved = await new Promise<InvoiceDetail | null>((resolve) => {
       const onFailure = (failure: any) => {
@@ -460,6 +528,122 @@ export function InvoiceForm({ invoice }: { invoice?: InvoiceDetail }) {
                   </p>
                   {fieldErrors.due_date && <p className="text-xs text-destructive">{fieldErrors.due_date}</p>}
                 </div>
+              </div>
+
+              {/* BI-X4. Hidden entirely for an organization that only ever bills in
+                  its own currency — which is most of them — because a selector with
+                  one real answer is a question nobody needed asking. It appears once
+                  this invoice is in another currency, or once somebody opens it to
+                  change that. */}
+              {showCurrencyPicker ? (
+                <div className="grid gap-4 sm:col-span-2 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="invoice-currency">Currency</Label>
+                    <Select
+                      value={currency}
+                      disabled={busy || currencyLocked}
+                      onValueChange={(next) =>
+                        setValues((current) => ({
+                          ...current,
+                          currency: next,
+                          // Back to the organization's own currency, the rate is
+                          // cleared: the server refuses one here, and leaving a stale
+                          // number behind would turn a correct edit into a refusal.
+                          exchangeRate: next === baseCurrency ? "" : current.exchangeRate,
+                        }))
+                      }
+                    >
+                      <SelectTrigger id="invoice-currency">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {PLAN_CURRENCIES.map((code) => (
+                          <SelectItem key={code} value={code}>
+                            {code} · {PLAN_CURRENCY_LABEL[code]}
+                            {code === baseCurrency ? " (yours)" : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      {currencyLocked
+                        ? "This invoice has gone to the client, so its currency can't change — it's part of what they're holding."
+                        : isForeignCurrency
+                          ? `Every figure on this invoice is in ${currency}. Nothing is converted.`
+                          : `Your own currency. Totals and tax are worked out in ${baseCurrency}.`}
+                    </p>
+                    {fieldErrors.currency && <p className="text-xs text-destructive">{fieldErrors.currency}</p>}
+                  </div>
+
+                  {/* Only for a currency that is not the organization's own: that is
+                      the one case the server needs a rate for, and the one case it
+                      refuses to be given one outside of. */}
+                  {isForeignCurrency && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="exchange-rate">
+                        Exchange rate · 1 {currency} = ? {baseCurrency}
+                      </Label>
+                      <Input
+                        id="exchange-rate"
+                        inputMode="decimal"
+                        value={values.exchangeRate}
+                        disabled={busy || currencyLocked}
+                        placeholder="83.50"
+                        aria-invalid={!currencyLocked && !!exchangeRateProblem}
+                        onChange={(event) =>
+                          setValues((current) => ({ ...current, exchangeRate: event.target.value }))
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        {currencyLocked
+                          ? "Fixed, because this invoice has been sent. It is the rate as it stood that day."
+                          : "The rate the day you raise this invoice. It is kept for your reporting only — no total, tax or balance is worked out from it."}
+                      </p>
+                      {/* The field's own complaint takes precedence over the server's:
+                          it is the one the person can act on without saving first. */}
+                      {!currencyLocked && exchangeRateProblem ? (
+                        <p className="text-xs text-destructive">{exchangeRateProblem}</p>
+                      ) : (
+                        fieldErrors.exchange_rate && (
+                          <p className="text-xs text-destructive">{fieldErrors.exchange_rate}</p>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                !isForeignCurrency && (
+                  <div className="sm:col-span-2">
+                    <Button
+                      type="button"
+                      variant="link"
+                      className="h-auto p-0 text-xs"
+                      disabled={busy}
+                      onClick={() => setCurrencyPickerOpen(true)}
+                    >
+                      Bill this in another currency
+                    </Button>
+                  </div>
+                )
+              )}
+
+              {/* BI-X3. Which look this invoice gets. Locked once it has been sent:
+                  the look is frozen onto the invoice at that moment, so changing it
+                  afterwards would say something untrue about the copy the client
+                  holds. */}
+              <div className="sm:col-span-2">
+                <InvoiceTemplatePicker
+                  value={values.templateChoice}
+                  disabled={busy || !!invoice?.sentAt}
+                  onChange={(next) => setValues((current) => ({ ...current, templateChoice: next }))}
+                />
+                {invoice?.sentAt && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {invoice.templateName
+                      ? `Sent with “${invoice.templateName}”. That copy is frozen, so this can't change.`
+                      : "Sent with the built-in look. That copy is frozen, so this can't change."}
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
