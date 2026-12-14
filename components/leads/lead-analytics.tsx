@@ -94,7 +94,7 @@ export function LeadAnalytics({ pipelineId, onOpenLead }: LeadAnalyticsProps) {
   // boxes open on a sensible period rather than empty.
   const changeRange = (next: LeadAnalyticsRange) => {
     if (next === "custom" && range !== "custom") {
-      setCustom(daysForRange(range === "custom" ? "30d" : range));
+      setCustom(daysForRange(range));
     }
     setRange(next);
   };

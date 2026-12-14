@@ -8,9 +8,9 @@
 
 import { handleLocalStorageActions } from "@/lib/commonFunctions";
 
-const keyFor = (userId: string) => `orbitops.leads.pipeline.${userId}`;
+const keyFor = (userId: string | number) => `orbitops.leads.pipeline.${userId}`;
 
-export const readLastPipeline = (userId?: string): string | null => {
+export const readLastPipeline = (userId?: string | number): string | null => {
   if (!userId || typeof window === "undefined") return null;
   try {
     const stored = handleLocalStorageActions("get", keyFor(userId));
@@ -22,7 +22,7 @@ export const readLastPipeline = (userId?: string): string | null => {
   }
 };
 
-export const writeLastPipeline = (userId: string | undefined, pipelineId: string) => {
+export const writeLastPipeline = (userId: string | number | undefined, pipelineId: string) => {
   if (!userId || typeof window === "undefined") return;
   try {
     handleLocalStorageActions("set", keyFor(userId), pipelineId);

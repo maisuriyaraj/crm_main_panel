@@ -344,7 +344,6 @@ const creditNotesSlice = createSlice({
           lineItems: _issuedLines,
           createdBy: _issuedBy,
           invoice: _issuedInvoice,
-          client: _issuedClient,
           ...issued
         } = action.payload;
         const replace = (rows: CreditNoteRow[]) =>

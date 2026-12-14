@@ -96,7 +96,7 @@ export function InvoiceBulkBar({
       notify(
         `${result.succeeded} of ${result.total} updated. ${reasons.length} left alone — ${named}` +
           (reasons.length > 3 ? ` and ${reasons.length - 3} more.` : ""),
-        { type: result.succeeded ? "warning" : "error" },
+        { type: result.succeeded ? "info" : "error" },
       );
     }
     onDone();

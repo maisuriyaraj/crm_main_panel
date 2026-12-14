@@ -49,7 +49,9 @@ import { Textarea } from "@/components/ui/textarea";
 // real ones, including the tax split, and the created credit note is what it says.
 
 interface DraftLine {
-  invoiceLineItemId: string;
+  // Null for a line the invoice holds without its own row, which the payload
+  // mapper then leaves off rather than sending a link to nothing.
+  invoiceLineItemId: string | null;
   description: string;
   unit: string | null;
   // What the invoice billed, for the ceiling and the sentence under the box.
@@ -248,10 +250,10 @@ export function CreditNoteDialog({
               const quantity = parseQuantity(line.quantity);
               const lineNet = line.selected && quantity ? Math.round(line.rateMinor * quantity) : 0;
               return (
-                <div key={line.invoiceLineItemId} className="border-b px-3 py-2 last:border-b-0">
+                <div key={line.invoiceLineItemId ?? `row-${index}`} className="border-b px-3 py-2 last:border-b-0">
                   <div className="grid grid-cols-[auto_minmax(0,1fr)_110px_120px] items-center gap-2">
                     <Checkbox
-                      id={`credit-line-${line.invoiceLineItemId}`}
+                      id={`credit-line-${line.invoiceLineItemId ?? index}`}
                       checked={line.selected}
                       disabled={isSaving}
                       onCheckedChange={(checked) =>
@@ -263,7 +265,7 @@ export function CreditNoteDialog({
                       }
                     />
                     <Label
-                      htmlFor={`credit-line-${line.invoiceLineItemId}`}
+                      htmlFor={`credit-line-${line.invoiceLineItemId ?? index}`}
                       className="min-w-0 cursor-pointer font-normal"
                     >
                       <span className="block truncate">{line.description}</span>

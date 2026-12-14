@@ -560,7 +560,7 @@ export const reqToDeletePaymentGateway = createAsyncThunk<
 // opened still shows a sensible schedule rather than an empty list.
 export const reqToGetReminderRules = createAsyncThunk<
   { rules: ReminderRule[]; smsSupported: boolean },
-  Partial<ThunkArg<void, { rules: ReminderRule[]; smsSupported: boolean }>>,
+  Partial<ThunkArg<null, { rules: ReminderRule[]; smsSupported: boolean }>>,
   { rejectValue: { message: string } }
 >("billingSettings/getReminderRules", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
   try {
@@ -633,7 +633,7 @@ export const reqToDeleteReminderRule = createAsyncThunk<
 
 export const reqToGetLateFeeRule = createAsyncThunk<
   LateFeeRule,
-  Partial<ThunkArg<void, LateFeeRule>>,
+  Partial<ThunkArg<null, LateFeeRule>>,
   { rejectValue: { message: string } }
 >("billingSettings/getLateFeeRule", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
   try {
@@ -679,7 +679,7 @@ export const reqToSaveLateFeeRule = createAsyncThunk<
 
 export const reqToGetSmsSettings = createAsyncThunk<
   SmsSettings,
-  Partial<ThunkArg<void, SmsSettings>>,
+  Partial<ThunkArg<null, SmsSettings>>,
   { rejectValue: { message: string } }
 >("billingSettings/getSmsSettings", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
   try {
@@ -717,7 +717,7 @@ export const reqToSaveSmsSettings = createAsyncThunk<
 
 export const reqToDeleteSmsSettings = createAsyncThunk<
   SmsSettings,
-  Partial<ThunkArg<void, SmsSettings>>,
+  Partial<ThunkArg<null, SmsSettings>>,
   { rejectValue: { message: string } }
 >("billingSettings/deleteSmsSettings", async ({ onSuccess, onFailure } = {}, { rejectWithValue }) => {
   try {

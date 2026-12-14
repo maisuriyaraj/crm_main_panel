@@ -288,15 +288,22 @@ export const mapBillingReportsFromApi = (body: Row): BillingReportsResponse => {
   // Only the reports the server actually sent are mapped: a caller may ask for a subset,
   // and inventing empty blocks for the rest would make a screen draw a table of nothing
   // where it should draw nothing at all.
+  // Written through a helper because TypeScript will not let one assignment satisfy
+  // every per-type block shape at once. Each block was already built by that type’s own
+  // mapper above, so the widening here loses nothing the caller can see.
+  const put = <K extends BillingReportType>(type: K, raw: Row) => {
+    (reports as Record<BillingReportType, BillingReport>)[type] = {
+      type,
+      title: String(raw.title ?? ""),
+      note: String(raw.note ?? ""),
+      data: list(raw.data).map(BLOCK_MAPPERS[type]),
+    } as BillingReport;
+  };
+
   BILLING_REPORT_TYPES.forEach((type) => {
     const report = body.reports?.[type];
     if (!report) return;
-    reports[type] = {
-      type,
-      title: String(report.title ?? ""),
-      note: String(report.note ?? ""),
-      data: list(report.data).map(BLOCK_MAPPERS[type]),
-    } as BillingReport<typeof type>;
+    put(type, report as Row);
   });
 
   return {

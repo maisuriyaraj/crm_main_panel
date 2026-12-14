@@ -46,7 +46,7 @@ export function ReportExportButton({ query, currencyLabel }: ReportExportButtonP
       await downloadBillingReport({ ...query, format });
       notify("Report downloaded.", { type: "success" });
     } catch (error) {
-      notify(billingReportExportErrorMessage(error, "The export didn't work. Please try again."), { type: "error" });
+      notify(billingReportExportErrorMessage(error), { type: "error" });
     } finally {
       setBusy(null);
     }

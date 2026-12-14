@@ -346,11 +346,11 @@ function NextInvoiceEstimate({ schedule }: { schedule: InvoiceScheduleDetail }) 
           row("Discount", `− ${formatMinor(preview.discountMinor, preview.currency)}`)}
         {preview.taxLines.map((taxLine) => (
           <div
-            key={`${taxLine.label}-${taxLine.ratePercent}`}
+            key={`${taxLine.tax}-${taxLine.ratePercent}`}
             className="flex items-baseline justify-between gap-3 text-sm"
           >
             <span className="text-muted-foreground">
-              {taxLine.label} {taxLine.ratePercent}%
+              {taxLine.tax} {taxLine.ratePercent}%
             </span>
             <span className="tabular-nums">
               {formatMinor(taxLine.amountMinor, preview.currency)}

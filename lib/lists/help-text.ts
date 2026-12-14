@@ -13,7 +13,6 @@
 
 export const LEAD_FIELD_HELP: Record<string, string> = {
   stage: "Where this lead sits in the pipeline. Moving it to a won or lost stage closes the lead.",
-  source: "Where the lead came from — a campaign, a form, an import or typed in by hand.",
   priority: "How urgently your team should work this lead. It does not affect scoring.",
   temperature: "How interested the lead is: hot, warm or cold. Set by whoever spoke to them last.",
   lead_score: "A 0–100 number your team sets to rank leads against each other.",

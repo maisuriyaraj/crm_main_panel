@@ -66,7 +66,7 @@ const settingsThunk = <D>(
     createAsyncThunk<OrgSettings, ThunkArg<D>, Rejection>(type, async ({ data, onSuccess, onFailure }, { rejectWithValue }) => {
         try {
             const response = await request(data);
-            const body = response.data.data as Record<string, unknown>;
+            const body = response.data.data as unknown as Record<string, unknown>;
             // The save routes answer the wizard's whole state; the sections sit
             // under `values` there and at the top level on the settings read.
             const sections = (body.values ?? body) as Partial<OrgSettings>;

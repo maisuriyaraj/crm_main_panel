@@ -12,6 +12,7 @@ import {
   mapLeadNoteFromApi,
   mapLeadPicklistFromApi,
   mapLeadStatusFromApi,
+  mapPipelineFromApi,
 } from "@/lib/leads/mappers";
 import { mapFilterFieldsFromApi, type FilterFieldCatalog } from "@/lib/leads/advanced-filter";
 import type {

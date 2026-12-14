@@ -280,10 +280,29 @@ export const DRAFT_ERROR_ADVICE: Record<string, string> = {
   NOT_CONNECTED: "Connect the platform again in Ads Manager, then try again.",
   UNKNOWN_ACCOUNT: "Pick one of the ad accounts this organization has connected.",
   CAMPAIGN_DRAFT_NOT_FOUND: "This draft may have been discarded by someone else.",
+  // Only ever shown for a refusal that names no field. One that names a field is
+  // marked on the input itself, where adding "check the fields" would just repeat the
+  // screen back at the person.
+  VALIDATION_FAILED: "Nothing you entered is at fault here — this is a problem at our end. Please report it.",
 };
+
+// A validation error that names no field is not something the person can fix: it is
+// about the shape of the request, not about what they filled in. Its message is written
+// for a developer reading a validator, so it is replaced rather than shown.
+const unfieldedValidationError = (body: CampaignDraftErrorBody) =>
+  body.code === "VALIDATION_FAILED" && !(body.data?.fields ?? []).some((entry) => entry.field);
 
 export const describeDraftError = (error: unknown, fallback = "That didn't work.") => {
   const body = draftErrorBody(error);
+  // A validation error that names a field is already shown against that input, so it
+  // takes the API's own message and no advice. One that names none is replaced outright:
+  // its message is written for a developer reading a validator, not for the person who
+  // pressed Save, and there is no field for them to go and look at.
+  if (body.code === "VALIDATION_FAILED") {
+    return unfieldedValidationError(body)
+      ? `This step could not be saved. ${DRAFT_ERROR_ADVICE.VALIDATION_FAILED}`
+      : body.message || fallback;
+  }
   const advice = body.code ? DRAFT_ERROR_ADVICE[body.code] : undefined;
   const message = body.message || fallback;
   return advice ? `${message} ${advice}` : message;
