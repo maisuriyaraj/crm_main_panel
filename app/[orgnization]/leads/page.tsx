@@ -1296,12 +1296,16 @@ function LeadsWorkspace() {
       header: "Mobile",
       help: help("last_call_status"),
       // The dialler and the coloured call indicator together (LD-A6): the
-      // colour is the outcome of the last logged call.
+      // colour is the outcome of the last logged call. A phone number read in
+      // pieces is no use, so it stays on one line whatever the column's width.
       render: (row) =>
         row.mobile ? (
-          <a href={`tel:${row.mobile}`} className="inline-flex items-center gap-1.5 hover:underline">
+          <a
+            href={`tel:${row.mobile}`}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap hover:underline"
+          >
             <Phone
-              className={cn("h-3.5 w-3.5", CALL_COLOR[row.lastCallStatus ?? "none"])}
+              className={cn("h-3.5 w-3.5 shrink-0", CALL_COLOR[row.lastCallStatus ?? "none"])}
               aria-label={CALL_STATUS_LABEL[row.lastCallStatus ?? "none"]}
             />
             {row.mobile}
@@ -1350,7 +1354,7 @@ function LeadsWorkspace() {
         // board's column badge and the analytics win rate.
         const outcome = stageOutcome(stage);
         return (
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <InlinePicker
               label="stage"
               value={row.statusId}

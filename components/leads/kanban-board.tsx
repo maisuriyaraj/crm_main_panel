@@ -144,7 +144,46 @@ export function KanbanBoard({
     [],
   );
 
-  const loadedLeads = useMemo(() => columns.flatMap((column) => column.leads), [columns]);
+  // Where a just-dropped card has been put, until the server's own answer says
+  // the same. Saving the stage is a round trip, and without this the card would
+  // sit in its old column for the whole of it and then jump — which reads as the
+  // drop having failed. `against` is the board answer the card was dropped on,
+  // because the first answer to
+  // arrive after that is the server's verdict, so a newer one retires the
+  // stand-in whatever it says: if the move went through the card is already in
+  // the new column and nothing visibly changes, and if it was refused the card
+  // returns to where it came from, which is the honest thing to show.
+  const [pendingMove, setPendingMove] = useState<
+    { leadId: string; statusId: string; against: LeadBoardColumn[] } | null
+  >(null);
+
+  // The columns as drawn: the server's, with the pending move applied. The
+  // card is taken out of the column it came from and put at the top of the one
+  // it was dropped on, and the two counts follow it, so the board never shows a
+  // count that disagrees with the cards under it.
+  const shownColumns = useMemo(() => {
+    // Spent as soon as a newer board answer has come back.
+    if (!pendingMove || pendingMove.against !== columns) return columns;
+
+    const moving = columns.flatMap((column) => column.leads).find((lead) => lead.id === pendingMove.leadId);
+    // Already where it was dropped, or the card is no longer loaded — either
+    // way there is nothing left to stand in for.
+    if (!moving || moving.statusId === pendingMove.statusId) return columns;
+
+    const moved = { ...moving, statusId: pendingMove.statusId };
+    return columns.map((column) => {
+      const without = column.leads.filter((lead) => lead.id !== pendingMove.leadId);
+      const removed = without.length !== column.leads.length;
+
+      if (column.statusId === pendingMove.statusId) {
+        return { ...column, leads: [moved, ...without], count: column.count + (removed ? 0 : 1) };
+      }
+      if (!removed) return column;
+      return { ...column, leads: without, count: Math.max(0, column.count - 1) };
+    });
+  }, [columns, pendingMove]);
+
+  const loadedLeads = useMemo(() => shownColumns.flatMap((column) => column.leads), [shownColumns]);
 
   const handleDragStart = (event: DragStartEvent) => {
     const lead = loadedLeads.find((candidate) => candidate.id === event.active.id);
@@ -161,6 +200,7 @@ export function KanbanBoard({
     if (newStatusId === "__unstaged__") return;
     const lead = loadedLeads.find((candidate) => candidate.id === leadId);
     if (lead && lead.statusId !== newStatusId) {
+      setPendingMove({ leadId, statusId: newStatusId, against: columns });
       onMoveLead?.(leadId, newStatusId);
     }
   };
@@ -186,7 +226,7 @@ export function KanbanBoard({
       onDragCancel={handleDragCancel}
     >
       <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4">
-        {columns.map((column) => (
+        {shownColumns.map((column) => (
           <KanbanColumn
             key={column.statusId ?? "unstaged"}
             column={column}

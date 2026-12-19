@@ -533,11 +533,11 @@ export function LeadFormDialog({
 
               {/* Both read the stage, so they sit beside it: the board the lead
                   goes on, and what the chosen stage means for the lead. */}
-              <FormItem>
-                <FormLabel className="flex items-center gap-1">
+              <div className="space-y-2">
+                <Label className="flex items-center gap-1">
                   Pipeline
                   <FieldHelp text="The board this lead sits on. To move a lead to another board, edit it and pick a stage from that board." />
-                </FormLabel>
+                </Label>
                 <div className="flex h-9 items-center gap-2 text-sm">
                   <Badge variant="secondary">{pipelineName ?? "Default pipeline"}</Badge>
                   {lifecycle && (
@@ -546,7 +546,7 @@ export function LeadFormDialog({
                     </Badge>
                   )}
                 </div>
-              </FormItem>
+              </div>
 
               <FormField
                 control={form.control}
@@ -927,25 +927,25 @@ export function LeadFormDialog({
                       outcome is set by logging a call on the lead. */}
                   {mode === "edit" && initialLead && (
                     <>
-                      <FormItem>
-                        <FormLabel className="flex items-center gap-1">
+                      <div className="space-y-2">
+                        <Label className="flex items-center gap-1">
                           Campaign
                           <FieldHelp text="The ad campaign this lead came from. Filled in by itself for a lead that arrived through a Meta or Google lead form." />
-                        </FormLabel>
+                        </Label>
                         <p className="text-sm text-muted-foreground">
                           {initialLead.adCampaign?.name ?? "Not linked to a campaign"}
                         </p>
-                      </FormItem>
+                      </div>
 
-                      <FormItem>
-                        <FormLabel className="flex items-center gap-1">
+                      <div className="space-y-2">
+                        <Label className="flex items-center gap-1">
                           Last call
                           <FieldHelp text="Set by logging a call on this lead, from the lead's own panel." />
-                        </FormLabel>
+                        </Label>
                         <p className="text-sm text-muted-foreground">
                           {CALL_STATUS_LABEL[initialLead.lastCallStatus ?? "none"]}
                         </p>
-                      </FormItem>
+                      </div>
                     </>
                   )}
                 </div>
