@@ -45,18 +45,21 @@ export function AppSidebar() {
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <div className="flex items-center gap-2 px-2 py-1.5 group-data-[collapsible=icon]:justify-center">
+        <div className="flex items-center gap-2.5 px-2 py-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+          {/* A ring and a soft shadow give the logo an edge of its own, so a
+              photo with pale or busy corners still reads as a distinct mark
+              rather than bleeding into the sidebar behind it. */}
           <OrgLogo
             version={logoVersion}
             alt={`${orgName} logo`}
-            className="size-8 shrink-0 rounded-lg"
+            className="size-9 shrink-0 rounded-lg object-cover shadow-sm ring-1 ring-border"
             fallback={
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground shadow-sm">
                 <Rocket className="size-4" />
               </span>
             }
           />
-          <span className="truncate font-display text-sm font-bold tracking-tight group-data-[collapsible=icon]:hidden">
+          <span className="min-w-0 flex-1 truncate font-display text-sm font-bold tracking-tight group-data-[collapsible=icon]:hidden">
             {orgName}
           </span>
         </div>

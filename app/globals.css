@@ -218,3 +218,35 @@
 
 @utility panel-shadow { box-shadow: var(--shadow-panel); }
 
+
+/* A slimmer, quieter scrollbar for panes that scroll inside the page — a table
+   body, a board column — so the bar reads as part of the panel rather than a
+   chrome-grey slab across it. Firefox gets the standard two properties; WebKit
+   needs its own pseudo-elements for the same result. */
+@utility thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--border-strong) 85%, transparent) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background-color: color-mix(in oklab, var(--border-strong) 85%, transparent);
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--foreground) 35%, transparent);
+  }
+
+  /* Without this the two bars meet in an opaque square at the corner. */
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}

@@ -46,8 +46,8 @@ function KanbanColumn({ column, owners, onOpen, onLoadMore, loadingMore, onQuick
   const loadedValue = column.leads.reduce((sum, lead) => sum + (lead.value ?? 0), 0);
 
   return (
-    <div className="flex w-72 shrink-0 flex-col rounded-lg border border-border bg-muted/30">
-      <div className="flex items-center justify-between border-b border-border px-3 py-2">
+    <div className="flex h-full w-72 shrink-0 flex-col overflow-hidden rounded-lg border border-border bg-muted/30">
+      <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           {column.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: column.color }} />}
           <span className="truncate text-sm font-medium">{column.name}</span>
@@ -73,7 +73,9 @@ function KanbanColumn({ column, owners, onOpen, onLoadMore, loadingMore, onQuick
       <div
         ref={setNodeRef}
         className={cn(
-          "flex min-h-[120px] flex-1 flex-col gap-2 p-2 transition-colors",
+          // The cards scroll inside the column, so the stage name above them
+          // and the add button below stay put however many there are.
+          "thin-scrollbar flex min-h-[120px] min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2 transition-colors",
           isOver && "bg-accent/50",
         )}
       >
@@ -98,7 +100,7 @@ function KanbanColumn({ column, owners, onOpen, onLoadMore, loadingMore, onQuick
       </div>
 
       {onQuickAdd && (
-        <div className="border-t border-border p-1">
+        <div className="shrink-0 border-t border-border p-1">
           <Button type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={onQuickAdd}>
             <Plus className="h-4 w-4" /> Add lead here
           </Button>
@@ -209,7 +211,7 @@ export function KanbanBoard({
 
   if (isLoading && columns.length === 0) {
     return (
-      <div className="flex gap-3 overflow-x-auto pb-4">
+      <div className="thin-scrollbar flex h-full gap-3 overflow-x-auto pb-4">
         {[0, 1, 2, 3].map((index) => (
           <Skeleton key={index} className="h-64 w-72 shrink-0" />
         ))}
@@ -225,7 +227,10 @@ export function KanbanBoard({
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
-      <div ref={boardRef} className="flex gap-3 overflow-x-auto pb-4">
+      {/* h-full so the columns are as tall as the space the page gives the
+          board and each one scrolls its own cards, rather than the longest
+          column setting the height for all of them. */}
+      <div ref={boardRef} className="thin-scrollbar flex h-full gap-3 overflow-x-auto pb-4">
         {shownColumns.map((column) => (
           <KanbanColumn
             key={column.statusId ?? "unstaged"}

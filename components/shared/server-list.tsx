@@ -116,6 +116,11 @@ interface ServerListProps<T> {
   toolbarStart?: React.ReactNode;
   toolbarEnd?: React.ReactNode;
   onRowClick?: (row: T) => void;
+  // A CSS height that caps the rows area, e.g. "min(70vh,42rem)". The rows
+  // scroll inside it, under a header that stays put, only once there are more
+  // than fit — a short page still draws at its natural height with no scrollbar
+  // and no empty space. Left out, the table grows with its rows as before.
+  maxBodyHeight?: string;
 }
 
 const nextDirection = (sort: ListSort, sortBy: string): "ASC" | "DESC" =>
@@ -152,6 +157,7 @@ export function ServerList<T>({
   toolbarStart,
   toolbarEnd,
   onRowClick,
+  maxBodyHeight,
 }: ServerListProps<T>) {
   const total = pagination?.total ?? rows.length;
   const totalPages = pagination?.totalPages ?? 1;
@@ -289,9 +295,16 @@ export function ServerList<T>({
         </div>
       )}
 
+      {/* maxHeight rather than height, so a short page draws at its natural
+          size and only a long one scrolls. The scrolling happens on the table's
+          own container, with the header stuck to its top. */}
       <div className="rounded-lg border border-border">
-        <Table>
-          <TableHeader>
+        <Table
+          containerClassName={maxBodyHeight ? "thin-scrollbar" : undefined}
+          containerStyle={maxBodyHeight ? { maxHeight: maxBodyHeight } : undefined}
+        >
+          {/* Opaque, or the rows would show through it as they pass under. */}
+          <TableHeader className={maxBodyHeight ? "sticky top-0 z-10 bg-background" : undefined}>
             <TableRow>
               {leading.map((column) =>
                 column.key === "select" && onSelectionChange ? (

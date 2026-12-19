@@ -3,8 +3,23 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
+// A grid rather than an absolutely-placed icon: the icon takes a column of its
+// own and the text takes the rest, so the two line up whether the alert has a
+// title above its description or only the description. The old absolute icon
+// was positioned for the title case, which left a description-only alert with
+// its icon sitting low and its text riding high.
 const alertVariants = cva(
-  "relative w-full rounded-lg border px-4 py-3 text-sm [&>svg+div]:translate-y-[-3px] [&>svg]:absolute [&>svg]:left-4 [&>svg]:top-4 [&>svg]:text-foreground [&>svg~*]:pl-7",
+  [
+    "relative grid w-full rounded-lg border px-4 py-3 text-sm",
+    // No icon: one column, and the text starts at the edge.
+    "grid-cols-1 gap-y-1",
+    // With one: a column for the icon and a column for the text, and every
+    // text child moves into the second so the lines stack against each other
+    // rather than wrapping back under the icon.
+    "has-[>svg]:grid-cols-[1rem_1fr] has-[>svg]:gap-x-3 has-[>svg]:[&>*:not(svg)]:col-start-2",
+    // Nudged down to sit on the first line of text rather than above it.
+    "[&>svg]:size-4 [&>svg]:translate-y-0.5 [&>svg]:text-foreground",
+  ],
   {
     variants: {
       variant: {
@@ -32,7 +47,7 @@ const AlertTitle = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<H
   ({ className, ...props }, ref) => (
     <h5
       ref={ref}
-      className={cn("mb-1 font-medium leading-none tracking-tight", className)}
+      className={cn("font-medium leading-none tracking-tight", className)}
       {...props}
     />
   ),

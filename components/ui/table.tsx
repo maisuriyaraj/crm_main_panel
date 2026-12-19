@@ -2,13 +2,19 @@ import * as React from "react";
 
 import { cn } from "@/lib/utils";
 
-const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
-  ({ className, ...props }, ref) => (
-    <div className="relative w-full overflow-auto">
-      <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
-    </div>
-  ),
-);
+const Table = React.forwardRef<
+  HTMLTableElement,
+  // These two reach the scrolling wrapper rather than the table itself: a
+  // height cap belongs on that wrapper, because it is the element that scrolls.
+  React.HTMLAttributes<HTMLTableElement> & {
+    containerClassName?: string;
+    containerStyle?: React.CSSProperties;
+  }
+>(({ className, containerClassName, containerStyle, ...props }, ref) => (
+  <div className={cn("relative w-full overflow-auto", containerClassName)} style={containerStyle}>
+    <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
+  </div>
+));
 Table.displayName = "Table";
 
 const TableHeader = React.forwardRef<

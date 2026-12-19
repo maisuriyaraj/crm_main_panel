@@ -1914,6 +1914,10 @@ function LeadsWorkspace() {
 
       {view === "list" && (
         <ServerList<Lead>
+          // Tall enough to show a full page of rows at a normal window size, so
+          // the rows scroll only once there are more than fit; the page itself
+          // scrolls as it always did.
+          maxBodyHeight="min(70vh,42rem)"
           rows={leads}
           getRowId={(row) => row.id}
           leading={leading}
@@ -1943,7 +1947,10 @@ function LeadsWorkspace() {
         />
       )}
 
+      {/* The board scrolls in both directions inside a fixed height, so a long
+          column scrolls its own cards instead of stretching the page. */}
       {view === "kanban" && (
+        <div className="h-[min(70vh,42rem)]">
         <KanbanBoard
           columns={board?.columns ?? []}
           owners={owners}
@@ -1954,6 +1961,7 @@ function LeadsWorkspace() {
           loadingColumnId={loadingColumnId}
           onQuickAdd={canCreate && !atLeadLimit ? handleQuickAdd : undefined}
         />
+        </div>
       )}
 
       {/* LD-V3: the same list, the same card as the board, laid out as a grid
